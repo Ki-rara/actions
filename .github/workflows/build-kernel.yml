@@ -75,10 +75,9 @@ jobs:
       - name: 编译内核 deb（KERNEL_ONLY，不打包镜像）
         working-directory: /tmp/armbian-build
         run: |
-          # ENABLE_EXTENSIONS=ccache：框架 25.x 的编译缓存后端（旧 USE_CCACHE 已废弃）
-          # CCACHE_DIR：显式指向挂载目录，供 actions/cache 持久化
-          CCACHE_DIR=/tmp/armbian-build/cache/ccache ENABLE_EXTENSIONS=ccache \
-            ./compile.sh kernel \
+          # ccache 经 csc 的 ENABLE_EXTENSIONS="ccache" 声明（容器内生效）；
+          # CCACHE_DIR 由框架自动指向挂载目录，勿用 env 前缀（docker env 白名单不转发）
+          ./compile.sh kernel \
             BOARD=dawei-ai-m5 \
             BRANCH=vendor \
             RELEASE="${RELEASE}"
