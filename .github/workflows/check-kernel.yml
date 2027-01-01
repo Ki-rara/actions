@@ -79,7 +79,8 @@ jobs:
       - name: 编译板级 DTB 并上传
         if: ${{ inputs.mode == 'image' }}
         run: |
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- rk3588s-dawei-ai-m5.dtb
+          # arm64 单 dtb 目标需带 vendor 目录前缀
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- rockchip/rk3588s-dawei-ai-m5.dtb
           ls -lh arch/arm64/boot/dts/rockchip/rk3588s-dawei-ai-m5.dtb
 
       - name: 上传产物

@@ -34,10 +34,12 @@ jobs:
 
       - name: 编译 DTB（单目标，无需全量）
         run: |
+          DTS="arch/arm64/boot/dts/rockchip/${{ inputs.dts }}"
+          DTB="${DTS%.dts}.dtb"
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-            "arch/arm64/boot/dts/rockchip/${{ inputs.dts }}"
-          ls -lh arch/arm64/boot/dts/rockchip/*.dtb | grep -i dawei
+          # 注意：make 目标是 .dtb（kbuild 规则），不是 .dts 源文件
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "$DTB"
+          ls -lh "$DTB"
 
       - name: fdtget 红线断言（对照设备实测事实）
         run: |
