@@ -138,6 +138,7 @@ jobs:
         run: |
           # ccache 经 csc 的 ENABLE_EXTENSIONS="ccache" 声明（容器内生效，勿用 env 前缀）
           # DESKTOP_TIER：25.x 桌面等级（缺省会弹交互 dialog，CI 必传）
+          # COMPRESS_OUTPUTIMAGE：框架内建容器内压缩（root 身份无属主问题，自动产 .sha）
           ./compile.sh build \
             BOARD="${{ inputs.board }}" \
             BRANCH="${{ inputs.kernel_branch }}" \
@@ -146,6 +147,8 @@ jobs:
             DESKTOP_TIER="${DESKTOP_TIER}" \
             BUILD_MINIMAL="${BUILD_MINIMAL}" \
             DESKTOP_ENVIRONMENT="${{ inputs.desktop_env }}" \
+            COMPRESS_OUTPUTIMAGE="sha,xz" \
+            IMAGE_XZ_COMPRESSION_RATIO="6" \
             KERNEL_CONFIGURE=no \
             BUILD_KIT=no
           ls -lh output/images/ || true
@@ -179,24 +182,19 @@ jobs:
             echo "::warning::内核 deb 缓存未被复用，框架重新编译了内核（版本不匹配时属正常行为）"
           fi
 
-      - name: 压缩镜像（xz 多线程；Release 单文件 2GB 上限，超限自动分卷）
+      - name: 镜像超限分卷检查（Release 单文件 2GB 上限，压缩已由框架完成）
         run: |
           cd /tmp/armbian-build/output/images
-          for IMG in *.img; do
-            [ -f "$IMG" ] || continue
-            echo "xz 压缩 $IMG（-6 标准级多线程，速度/体积均衡；sudo 避免 root 组属主复制失败）..."
-            sudo xz -T0 -6 "$IMG"
-          done
-          # GitHub Release 资产单文件上限 2GiB：压缩后仍超限则分卷（下载后 cat 合并再解压）
+          # 框架已产出 .img.xz（容器内 root 压缩 + .sha 校验）；此处仅处理 2GB 上限
           LIMIT=1999000000
           for XZ in *.img.xz; do
             [ -f "$XZ" ] || continue
             SZ=$(stat -c%s "$XZ")
             echo "$XZ = $SZ bytes"
             if [ "$SZ" -ge "$LIMIT" ]; then
-              echo "::warning::$XZ 压缩后仍超 2GB，分卷为 2GB 卷（.partNN）"
-              split -b "$LIMIT" -d --numeric-suffixes "$XZ" "$XZ.part"
-              rm -f "$XZ"
+              echo "::warning::$XZ 超 2GB，分卷为 2GB 卷（.partNN，下载后 cat 合并）"
+              sudo split -b "$LIMIT" -d --numeric-suffixes "$XZ" "$XZ.part"
+              sudo rm -f "$XZ"
               ls -lh "$XZ".part* || true
             fi
           done
