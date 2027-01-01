@@ -1,0 +1,46 @@
+# 设备元数据：dawei-ai-m5
+# 用途：build-armbian 工作流渲染 Release 基本情况 + 各 check 工作流断言依据
+# 事实来源：2026-12-31 SSH 实测（runtime DTS / dumpimage / OTP dump，见交接包）
+
+name: dawei-ai-m5
+vendor: DaWei AI（OEM 定制，厂商信息未公开；hostname dawei-ai，固件标记 #tyz）
+label: M5_rk3588s_v21 / FS02402
+board_compat: rockchip,rk3588s-m5dw-lp4x-v20
+
+soc:
+  model: RK3588S
+  cpu: 4x Cortex-A76 + 4x Cortex-A55
+  gpu: Mali-G610 MP4（vendor 6.1 走 mali kbase 加速）
+  npu: 6 TOPS rknpu（RKNN2 生态）
+  vpu: rkmpp（8K H.265 解码 / 8K 编码，vdpu+venc）
+
+memory: 8GB LPDDR4X（四段内存拓扑）
+storage:
+  - eMMC 116.5G（8bit HS400 enhanced strobe，GPT：uboot/misc/boot/recovery/backup/rootfs）
+  - microSD（4bit SDR104，Armbian 首装入口）
+display:
+  - HDMI0（1920x1080@60 实测时序）
+  - DP0（Type-C，实测 okay）
+network:
+  - GMAC1 千兆（RGMII-RXID，tx_delay=0x42，PHY@1 c22）
+  - USB WiFi（Realtek RTW 系，免 DTS）
+  - 蓝牙：UART9（bluetooth-platdata）
+audio: es8388 @ i2c3（声卡 rockchip-es8388，hp-det GPIO1_D0）
+
+boot_chain:
+  - idbloader（RKNS 新 idblock，BootROM 裸区 sector 64-16383）
+  - U-Boot FIT（mmcblk0p1，uboot/atf1-3/optee/fdt，软签名 rsa2048:dev）
+  - kernel FIT（mmcblk0p3，kernel/fdt/resource）
+  - 验签：SoC 熔丝未烧、U-Boot 无强制验签（改 DTB/重打包无需私钥）
+
+loader_button:
+  desc: 按住上电进 loader/rockusb（U-Boot adc-keys saradc ch1，按住≈0V）
+  note: U-Boot 侧 adc-keys + USB_GADGET_DOWNLOAD 已保留；maskrom 需硬件 BOOT 脚或破坏 idbloader
+
+serial: uart2/ttyFIQ0 1500000（板上未引出）
+
+branches:
+  kernel: Ki-rara/linux-rockchip @ rk-6.1-rkr7.2-m5
+  uboot: Ki-rara/u-boot @ m5-adapt-v2024.10
+  build: Ki-rara/build @ rk3588s-m5-adapt
+  rkbin: Ki-rara/rkbin（BL31/DDR blob，未做修改）

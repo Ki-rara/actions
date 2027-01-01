@@ -1,0 +1,98 @@
+# DTS/DTB 检查编译（仅手动触发——须用户审批后自行点击 Run）
+# 编译板级 dts → dtb，并按 boards/*.yml 的事实做 fdtget 断言（红线检查）
+name: check-dtb
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: "Ki-rara/linux-rockchip 分支"
+        type: string
+        default: rk-6.1-rkr7.2-m5
+      dts:
+        description: "目标 dts（相对 arch/arm64/boot/dts/rockchip/）"
+        type: string
+        default: rk3588s-dawei-ai-m5.dts
+
+jobs:
+  dtb-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout 内核仓库（适配分支）
+        uses: actions/checkout@v4
+        with:
+          repository: Ki-rara/linux-rockchip
+          ref: ${{ inputs.kernel_branch }}
+          fetch-depth: 1
+
+      - name: 安装交叉工具链
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu make bc bison flex \
+            libssl-dev device-tree-compiler u-boot-tools
+
+      - name: 编译 DTB（单目标，无需全量）
+        run: |
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            "arch/arm64/boot/dts/rockchip/${{ inputs.dts }}"
+          ls -lh arch/arm64/boot/dts/rockchip/*.dtb | grep -i dawei
+
+      - name: fdtget 红线断言（对照设备实测事实）
+        run: |
+          DTB="arch/arm64/boot/dts/rockchip/$(basename '${{ inputs.dts }}' .dts).dtb"
+          fail=0
+          assert_status_ok() {   # node expected-status
+            s=$(fdtget -t s "$DTB" "$1" status 2>/dev/null)
+            if [ "$s" != "$2" ]; then
+              echo "::error::断言失败 $1 status=$s（期望 $2）"
+              fail=1
+            else
+              echo "PASS $1 status=$s"
+            fi
+          }
+          assert_exist() {       # node prop 说明
+            if fdtget "$DTB" "$1" "$2" >/dev/null 2>&1; then
+              echo "PASS $1/$2 存在"
+            else
+              echo "::error::断言失败：$1 缺少 $2"
+              fail=1
+            fi
+          }
+          # 启动与存储
+          assert_status_ok /sdhci okay            # eMMC
+          assert_status_ok /sdmmc okay            # microSD（首装入口）
+          assert_status_ok /sdio disabled         # WiFi 不在 SDIO
+          assert_exist / memory reg               # 8GB LP4X 四段内存
+          # 声卡 / codec（es8388 @ i2c3）
+          assert_status_ok /es8388-sound okay
+          assert_exist /i2c3/es8388@11 compatible
+          # 网络
+          assert_status_ok /ethernet@fe1c0000 okay   # gmac1
+          assert_exist /mdio1/phy@1 compatible
+          # loader 按键（按住上电进 rockusb）
+          assert_status_ok /adc-keys okay
+          assert_exist /adc-keys/loader-button linux,code
+          # BSP 硬件（rknpu/gpu/vdpu/venc/vop，vendor dtsi 默认 okay，验证未被动过）
+          for n in /npu /gpu@fb000000 /vdpu@fdb50400 /vop@fdd90000; do
+            assert_status_ok $n okay
+          done
+          # 显示
+          assert_status_ok /hdmi@fde80000 okay
+          assert_status_ok /dp@fde50000 okay
+          if [ "$fail" != "0" ]; then exit 1; fi
+
+      - name: round-trip 校验（dtb → dts → dtb 字节一致）
+        run: |
+          DTB="arch/arm64/boot/dts/rockchip/$(basename '${{ inputs.dts }}' .dts).dtb"
+          dtc -I dtb -O dts -o /tmp/roundtrip.dts "$DTB" 2>/dev/null
+          dtc -I dts -O dtb -o /tmp/roundtrip.dtb /tmp/roundtrip.dts 2>/dev/null
+          cmp "$DTB" /tmp/roundtrip.dtb && echo "round-trip PASS"
+
+      - name: 上传 DTB 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dtb-${{ inputs.kernel_branch }}
+          path: arch/arm64/boot/dts/rockchip/rk3588s-dawei-ai-m5.dtb
+          retention-days: 30

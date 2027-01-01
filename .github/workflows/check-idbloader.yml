@@ -1,0 +1,109 @@
+# idbloader（TPL/SPL）检查编译（仅手动触发——须用户审批后自行点击 Run）
+# 关注点：SPL/TPL 体积红线 + 启动介质审计（仅 eMMC/SD，无 SPI/NAND/PCIE/NVMe）
+name: check-idbloader
+
+on:
+  workflow_dispatch:
+    inputs:
+      uboot_branch:
+        description: "Ki-rara/u-boot 分支"
+        type: string
+        default: m5-adapt-v2024.10
+      defconfig:
+        description: "defconfig 名"
+        type: string
+        default: dawei_ai_m5_defconfig
+
+jobs:
+  idbloader-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout U-Boot 仓库（适配分支）
+        uses: actions/checkout@v4
+        with:
+          repository: Ki-rara/u-boot
+          ref: ${{ inputs.uboot_branch }}
+          fetch-depth: 1
+          path: u-boot
+
+      - name: Checkout rkbin（BL31 / DDR TPL blob）
+        uses: actions/checkout@v4
+        with:
+          repository: Ki-rara/rkbin
+          ref: master
+          fetch-depth: 1
+          path: rkbin
+
+      - name: 安装交叉工具链
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu make bison flex \
+            libssl-dev python3 python3-dev python3-setuptools swig bc
+
+      - name: 选择 blob（LP4X DDR TPL + 最新 BL31）
+        run: |
+          # M5 = LPDDR4X，选 lp4x TPL；BL31 选最高版本
+          TPL=$(ls -v rkbin/bin/rk35/rk3588_ddr_lp4_2112MHz_lp4x_v*.bin | tail -1)
+          BL31=$(ls -v rkbin/bin/rk35/rk3588_bl31_v*.elf | tail -1)
+          echo "TPL=$TPL"   | tee -a "$GITHUB_ENV"
+          echo "BL31=$BL31" | tee -a "$GITHUB_ENV"
+
+      - name: 配置并编译 idbloader
+        working-directory: u-boot
+        run: |
+          make CROSS_COMPILE=aarch64-linux-gnu- "${{ inputs.defconfig }}"
+          make CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" \
+            BL31="$GITHUB_WORKSPACE/$BL31" \
+            ROCKCHIP_TPL="$GITHUB_WORKSPACE/$TPL"
+          ls -lh idbloader.bin u-boot.itb uboot.img 2>/dev/null || true
+
+      - name: 体积红线（BootROM 裸区 8MB，idbloader 实际需 <4MB）
+        working-directory: u-boot
+        run: |
+          sz=$(stat -c%s idbloader.bin)
+          echo "idbloader.bin = $sz bytes"
+          if [ "$sz" -ge 4194304 ]; then
+            echo "::error::idbloader 超过 4MB 红线（裸区 0x40-0x4000 扇区，须裁剪）"
+            exit 1
+          fi
+          echo "体积 PASS"
+
+      - name: 启动介质审计（无用存储模块必须为关）
+        working-directory: u-boot
+        run: |
+          fail=0
+          for opt in CONFIG_NVME CONFIG_PCI CONFIG_DM_PCI CONFIG_PCIE_DW_ROCKCHIP \
+                     CONFIG_SPL_SPI_FLASH_SUPPORT CONFIG_SPI_FLASH CONFIG_NAND \
+                     CONFIG_MTD_SPI_NAND CONFIG_ROCKCHIP_SPI CONFIG_ROCKCHIP_SFC \
+                     CONFIG_DM_VIDEO CONFIG_DRM_ROCKCHIP CONFIG_SCSI CONFIG_CMD_SATA; do
+            v=$(grep -E "^$opt=" .config 2>/dev/null || echo "unset")
+            if [ "$v" = "unset" ] || echo "$v" | grep -q "=n$"; then
+              echo "PASS $opt 未启用"
+            else
+              echo "::error::$opt 已启用（M5 无此硬件，须从 defconfig 关闭）"
+              fail=1
+            fi
+          done
+          # 必须存在的：eMMC/SD/rockusb/按键
+          for opt in CONFIG_MMC_SDHCI_ROCKCHIP CONFIG_MMC_DW_ROCKCHIP \
+                     CONFIG_USB_GADGET_DOWNLOAD CONFIG_ADC_KEY CONFIG_SARADC_ROCKCHIP_V2; do
+            if grep -qE "^$opt=y" .config; then
+              echo "PASS $opt=y"
+            else
+              echo "::error::$opt 缺失（启动/救援必需）"
+              fail=1
+            fi
+          done
+          if [ "$fail" != "0" ]; then exit 1; fi
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: idbloader-${{ inputs.uboot_branch }}
+          path: |
+            u-boot/idbloader.bin
+            u-boot/u-boot.itb
+            u-boot/.config
+          retention-days: 30
+          if-no-files-found: warn

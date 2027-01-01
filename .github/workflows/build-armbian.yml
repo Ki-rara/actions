@@ -1,0 +1,168 @@
+# Armbian 编译 + 发版（仅手动触发——编译须用户审批后自行点击 Run）
+# 发版标题：设备名_UTC+0 时间（如 dawei-ai-m5_2026-12-31T22-30-00Z）
+# 默认参数：ubuntu 26.04 · mid 桌面 · KDE
+name: build-armbian
+
+on:
+  workflow_dispatch:
+    inputs:
+      board:
+        description: "设备（决定 Release 标题前缀与 boards/ 元数据）"
+        type: choice
+        options: [dawei-ai-m5]
+        default: dawei-ai-m5
+      release:
+        description: "发行版版本"
+        type: choice
+        options: [ubuntu-26.04, ubuntu-24.04, debian-13, debian-12]
+        default: ubuntu-26.04
+      desktop_level:
+        description: "桌面等级（cli=无桌面；mid=标准桌面；full=全功能桌面）"
+        type: choice
+        options: [cli, mid, full]
+        default: mid
+      desktop_env:
+        description: "桌面环境"
+        type: choice
+        options: [kde, gnome, xfce]
+        default: kde
+      build_branch:
+        description: "Ki-rara/build 仓库分支"
+        type: string
+        default: rk3588s-m5-adapt
+      kernel_branch:
+        description: "BRANCH（vendor=6.1 rkr7.2）"
+        type: string
+        default: vendor
+      notes:
+        description: "发版备注（写入 Release 正文）"
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-armbian-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - name: Checkout actions 仓库（设备元数据）
+        uses: actions/checkout@v4
+
+      - name: 释放磁盘空间
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: 准备构建环境
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git curl ca-certificates ccache bc bison flex libssl-dev \
+            python3 python3-dev python3-setuptools swig device-tree-compiler u-boot-tools
+          # Armbian 框架会在需要时自行补装其余依赖
+
+      - name: 拉取 Armbian build（个人适配分支，非侵入式）
+        run: |
+          git clone --depth=1 --single-branch \
+            -b "${{ inputs.build_branch }}" \
+            https://github.com/Ki-rara/build.git /tmp/armbian-build
+          ls /tmp/armbian-build/config/boards/dawei-ai-m5.csc
+
+      - name: 参数映射（发行版 → Armbian RELEASE）
+        run: |
+          case "${{ inputs.release }}" in
+            ubuntu-26.04) RELEASE="resolute" ;;  # 26.04 LTS 代号；若框架暂不支持会显式报错，回退选 24.04
+            ubuntu-24.04) RELEASE="noble" ;;
+            debian-13)    RELEASE="trixie" ;;
+            debian-12)    RELEASE="bookworm" ;;
+          esac
+          case "${{ inputs.desktop_level }}" in
+            cli)  BUILD_DESKTOP="no";  BUILD_MINIMAL="no";  FULL_DESKTOP="no" ;;
+            mid)  BUILD_DESKTOP="yes"; BUILD_MINIMAL="no";  FULL_DESKTOP="no" ;;
+            full) BUILD_DESKTOP="yes"; BUILD_MINIMAL="no";  FULL_DESKTOP="yes" ;;
+          esac
+          echo "RELEASE=$RELEASE" >> "$GITHUB_ENV"
+          echo "BUILD_DESKTOP=$BUILD_DESKTOP" >> "$GITHUB_ENV"
+          echo "BUILD_MINIMAL=$BUILD_MINIMAL" >> "$GITHUB_ENV"
+          echo "FULL_DESKTOP=$FULL_DESKTOP" >> "$GITHUB_ENV"
+
+      - name: 编译 Armbian（mali/rkmpp/rknn BSP 全量 vendor 6.1）
+        working-directory: /tmp/armbian-build
+        run: |
+          ./compile.sh build \
+            BOARD="${{ inputs.board }}" \
+            BRANCH="${{ inputs.kernel_branch }}" \
+            RELEASE="${RELEASE}" \
+            BUILD_DESKTOP="${BUILD_DESKTOP}" \
+            BUILD_MINIMAL="${BUILD_MINIMAL}" \
+            FULL_DESKTOP="${FULL_DESKTOP}" \
+            DESKTOP_ENVIRONMENT="${{ inputs.desktop_env }}" \
+            KERNEL_CONFIGURE=no \
+            BUILD_KIT=no
+          ls -lh output/images/ || true
+
+      - name: 记录产物与构建信息
+        run: |
+          ls -lh /tmp/armbian-build/output/images/ | tee images.list
+          sha256sum /tmp/armbian-build/output/images/* | tee sha256.list || true
+          (cd /tmp/armbian-build && git log -1 --format='build repo: %H%nbranch: ${{ inputs.build_branch }}') | tee build.info
+
+      - name: 生成发版标题（设备名_UTC+0时间）
+        run: |
+          TAG="${{ inputs.board }}_$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Board 元数据注入
+        id: board_yml
+        run: |
+          { echo 'content<<EOF'; cat "boards/${{ inputs.board }}.yml"; echo EOF; } >> "$GITHUB_OUTPUT"
+
+      - name: 发布 Release（含设备基本情况与备注）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          body: |
+            # ${{ inputs.board }}
+
+            ## 设备基本情况
+            ```yaml
+            ${{ env.BOARD_YML }}
+            ```
+
+            ## 构建参数
+            | 项 | 值 |
+            | --- | --- |
+            | 发行版 | ${{ inputs.release }}（RELEASE=${{ env.RELEASE }}） |
+            | 桌面 | ${{ inputs.desktop_level }} / ${{ inputs.desktop_env }} |
+            | 内核分支 | ${{ inputs.kernel_branch }}（vendor 6.1 rk-6.1-rkr7.2-m5） |
+            | build 分支 | ${{ inputs.build_branch }} |
+            | 产物校验 | 见 sha256.list 附件 |
+
+            ## 备注
+            ${{ inputs.notes }}
+          files: |
+            /tmp/armbian-build/output/images/*
+            images.list
+            sha256.list
+            build.info
+        env:
+          BOARD_YML: ${{ steps.board_yml.outputs.content }}
+
+      - name: 上传产物（Release 之外的 90 天备份）
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.TAG }}
+          path: |
+            /tmp/armbian-build/output/images/*
+            images.list
+            sha256.list
+          retention-days: 90
+          if-no-files-found: warn
