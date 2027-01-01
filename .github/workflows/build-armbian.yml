@@ -135,10 +135,9 @@ jobs:
       - name: 编译 Armbian（panthor/rkmpp/rknn BSP 全量 vendor 6.1）
         working-directory: /tmp/armbian-build
         run: |
-          # ENABLE_EXTENSIONS=ccache：框架编译缓存后端；CCACHE_DIR 供 actions/cache 持久化
+          # ccache 经 csc 的 ENABLE_EXTENSIONS="ccache" 声明（容器内生效，勿用 env 前缀）
           # DESKTOP_TIER：25.x 桌面等级（缺省会弹交互 dialog，CI 必传）
-          CCACHE_DIR=/tmp/armbian-build/cache/ccache ENABLE_EXTENSIONS=ccache \
-            ./compile.sh build \
+          ./compile.sh build \
             BOARD="${{ inputs.board }}" \
             BRANCH="${{ inputs.kernel_branch }}" \
             RELEASE="${RELEASE}" \
@@ -178,6 +177,29 @@ jobs:
             echo "KERNEL_CACHE_STATUS=现场编译（缓存版本不匹配或框架重编）" >> "$GITHUB_ENV"
             echo "::warning::内核 deb 缓存未被复用，框架重新编译了内核（版本不匹配时属正常行为）"
           fi
+
+      - name: 压缩镜像（xz 多线程；Release 单文件 2GB 上限，超限自动分卷）
+        run: |
+          cd /tmp/armbian-build/output/images
+          for IMG in *.img; do
+            [ -f "$IMG" ] || continue
+            echo "xz 极限压缩 $IMG（-9e 多线程，耗时较长但体积最小）..."
+            xz -T0 -9e "$IMG"
+          done
+          # GitHub Release 资产单文件上限 2GiB：压缩后仍超限则分卷（下载后 cat 合并再解压）
+          LIMIT=1999000000
+          for XZ in *.img.xz; do
+            [ -f "$XZ" ] || continue
+            SZ=$(stat -c%s "$XZ")
+            echo "$XZ = $SZ bytes"
+            if [ "$SZ" -ge "$LIMIT" ]; then
+              echo "::warning::$XZ 压缩后仍超 2GB，分卷为 2GB 卷（.partNN）"
+              split -b "$LIMIT" -d --numeric-suffixes "$XZ" "$XZ.part"
+              rm -f "$XZ"
+              ls -lh "$XZ".part* || true
+            fi
+          done
+          ls -lh
 
       - name: 记录产物与构建信息（镜像 + 内核/头文件/DTB deb 包）
         run: |
@@ -221,6 +243,11 @@ jobs:
             | 分区布局 | /boot 512MB ext4 独立分区 + / ext4（镜像内仅本板 DTB） |
             | deb 包 | linux-image / linux-headers / linux-dtb（rk35xx vendor）随版附带 |
             | 产物校验 | 见 sha256.list 附件 |
+
+            ## 镜像刷写
+            - 单文件（.img.xz）：`xz -d 镜像.img.xz` 解压，再用 balenaEtcher / `dd` 写入 microSD；
+            - 分卷（.img.xz.partNN）：先 `cat 镜像.img.xz.part* > 镜像.img.xz` 合并，再解压写入；
+            - 首次上电：插卡启动，根分区自动扩容到整卡；loader 键（按住上电）进 rockusb。
 
             ## 备注
             ${{ inputs.notes }}
