@@ -89,13 +89,13 @@ jobs:
         working-directory: /tmp/armbian-build
         run: |
           fail=0
-          # 框架 25.x 源码布局：cache/sources/linux-kernel-worktree（单层，含 .config）
-          KCFG=$(ls -1 cache/sources/linux-kernel-worktree/.config \
-                       cache/sources/*/.config \
-                       cache/sources/*/linux*/.config 2>/dev/null | head -1)
+          # 框架 25.x：worktree 下按 <ver>__<family>__<arch> 分目录（如 6.1__rk35xx__arm64/.config）
+          KCFG=$(ls -1 cache/sources/linux-kernel-worktree/*/.config \
+                       cache/sources/*/*/.config \
+                       cache/sources/*/.config 2>/dev/null | head -1)
           if [ -z "$KCFG" ] || [ ! -f "$KCFG" ]; then
-            echo "::error::未找到框架编译产出的内核 .config（cache/sources/*/linux*/.config）"
-            ls cache/sources/ 2>/dev/null || true
+            echo "::error::未找到框架编译产出的内核 .config（cache/sources/linux-kernel-worktree/<ver>__<family>__<arch>/.config）"
+            find cache/sources -maxdepth 3 -name '.config' 2>/dev/null || true
             exit 1
           fi
           echo "检查 .config: $KCFG"
@@ -134,7 +134,7 @@ jobs:
           ls -lh /tmp/armbian-build/output/debs/*.deb | tee debs.list
           sha256sum /tmp/armbian-build/output/debs/*.deb | tee sha256.list
           (cd /tmp/armbian-build && git log -1 --format='build repo: %H%nbranch: ${{ inputs.build_branch }}') | tee build.info
-          (cd /tmp/armbian-build/cache/sources/linux-kernel-worktree 2>/dev/null && git log -1 --format='kernel: %H (%cd)' --date=short) | tee kernel.info || true
+          (cd /tmp/armbian-build/cache/sources/linux-kernel-worktree/*/ 2>/dev/null && git log -1 --format='kernel: %H (%cd)' --date=short) | tee kernel.info || true
 
       - name: 生成发版标题（内核_UTC+0时间）
         run: |
