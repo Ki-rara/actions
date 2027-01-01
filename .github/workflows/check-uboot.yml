@@ -41,36 +41,42 @@ jobs:
           sudo apt-get install -y -qq gcc-aarch64-linux-gnu make bison flex \
             libssl-dev python3 python3-dev python3-setuptools swig bc u-boot-tools
 
-      - name: 选择 blob（LP4X DDR TPL + 最新 BL31）
+      - name: 选择 blob（对齐 armbian 框架 rk3588 默认，可复现）
         run: |
-          # rkbin 仓库检出于 rkbin/，目录结构为 rk35/（非 bin/rk35）；LP4X 板用 lp4/lp5 复用 blob
-          #（板上原厂为 v1.18，此处取最新版；如需对齐原厂可改精确文件名）
-          TPL=$(ls -v rkbin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v*.bin 2>/dev/null | tail -1)
-          BL31=$(ls -v rkbin/rk35/rk3588_bl31_v*.elf 2>/dev/null | tail -1)
-          if [ -z "$TPL" ] || [ -z "$BL31" ]; then
-            echo "::error::blob 选择失败（TPL='$TPL' BL31='$BL31'），检查 rkbin/rk35 目录"
-            ls rkbin/rk35/ | head -30
-            exit 1
-          fi
+          # 与 armbian rockchip64_common.inc rk3588 vendor 默认完全一致：
+          # DDR_BLOB=v1.20_20250926、BL31=v1.48（rkbin fork 静态仓库，固定文件名保证可复现）
+          TPL="rkbin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.20_20250926.bin"
+          BL31="rkbin/rk35/rk3588_bl31_v1.48.elf"
+          for f in "$TPL" "$BL31"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::blob 缺失: $f（检查 rkbin/rk35 目录）"
+              ls rkbin/rk35/ | head -30
+              exit 1
+            fi
+          done
           echo "TPL=$TPL"   | tee -a "$GITHUB_ENV"
           echo "BL31=$BL31" | tee -a "$GITHUB_ENV"
 
-      - name: 配置并编译
+      - name: 配置并编译（armbian spl-blobs 同款流程）
         working-directory: u-boot
         run: |
           make CROSS_COMPILE=aarch64-linux-gnu- "${{ inputs.defconfig }}"
+          # 默认 all 不含 itb/idbloader，须显式 target（与 armbian UBOOT_TARGET_MAP 一致）
           make CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" \
             BL31="$GITHUB_WORKSPACE/$BL31" \
-            ROCKCHIP_TPL="$GITHUB_WORKSPACE/$TPL"
+            u-boot.itb spl/u-boot-spl.bin u-boot.dtb
+          # DDR blob(TPL 段) + SPL 合并打包 idbloader.img（armbian uboot_custom_postprocess 同款命令）
+          tools/mkimage -n rk3588 -T rksd \
+            -d "$GITHUB_WORKSPACE/$TPL:spl/u-boot-spl.bin" idbloader.img
           # 产物存在性：没生成即失败（防止后续误判）
-          for f in u-boot.itb idbloader.bin; do
+          for f in u-boot.itb idbloader.img; do
             if [ ! -f "$f" ]; then
               echo "::error::$f 未生成（BL31/TPL 传入失败或打包步骤未执行）"
               ls -lh . | head -20
               exit 1
             fi
           done
-          ls -lh u-boot.itb idbloader.bin
+          ls -lh u-boot.itb idbloader.img
 
       - name: u-boot.itb 结构红线（0 字节组件 / 体积）
         working-directory: u-boot
@@ -92,6 +98,12 @@ jobs:
           echo "u-boot.itb = $sz bytes"
           if [ "$sz" -ge 4194304 ]; then
             echo "::error::u-boot.itb 超过 4MB（mmcblk0p1 分区上限）"
+            fail=1
+          fi
+          sz2=$(stat -c%s idbloader.img)
+          echo "idbloader.img = $sz2 bytes"
+          if [ "$sz2" -ge 4194304 ]; then
+            echo "::error::idbloader 超过 4MB 红线（裸区 0x40-0x4000 扇区）"
             fail=1
           fi
           [ "$fail" = "0" ] || exit 1
@@ -129,7 +141,7 @@ jobs:
           name: uboot-${{ inputs.uboot_branch }}
           path: |
             u-boot/u-boot.itb
-            u-boot/idbloader.bin
+            u-boot/idbloader.img
             u-boot/.config
             u-boot/dts/dt.dtb
           retention-days: 30

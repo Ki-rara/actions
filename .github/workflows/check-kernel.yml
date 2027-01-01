@@ -65,9 +65,11 @@ jobs:
         run: |
           fail=0
           # vendor 6.1：GPU=panthor 开源驱动（CSF Valhall，G610 适用；不用 mali 闭源），
-          # NPU=rknpu、媒体=rkmpp(vdpu/venc)
-          for opt in CONFIG_DRM_PANTHOR CONFIG_ROCKCHIP_RKNPU CONFIG_ROCKCHIP_MPP \
-                     CONFIG_ROCKCHIP_VDEC2 CONFIG_ROCKCHIP_VENC2; do
+          # NPU=rknpu、媒体=rkmpp（MPP_SERVICE 总开关 + RKVDEC2/RKVENC2 + VDPU2/VEPU2）
+          # 符号名以 armbian linux-rk35xx-vendor.config 为准（ROCKCHIP_MPP 本体不存在）
+          for opt in CONFIG_DRM_PANTHOR CONFIG_ROCKCHIP_RKNPU CONFIG_ROCKCHIP_MPP_SERVICE \
+                     CONFIG_ROCKCHIP_MPP_RKVDEC2 CONFIG_ROCKCHIP_MPP_RKVENC2 \
+                     CONFIG_ROCKCHIP_MPP_VDPU2 CONFIG_ROCKCHIP_MPP_VEPU2; do
             if grep -qE "^$opt=(y|m)$" .config; then
               echo "PASS $opt"
             else
