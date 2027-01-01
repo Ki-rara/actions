@@ -34,11 +34,12 @@ jobs:
 
       - name: 编译 DTB（单目标，无需全量）
         run: |
-          DTS="arch/arm64/boot/dts/rockchip/${{ inputs.dts }}"
-          DTB="${DTS%.dts}.dtb"
+          DTS_NAME="$(basename "${{ inputs.dts }}" .dts)"
+          DTB="arch/arm64/boot/dts/rockchip/${DTS_NAME}.dtb"
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
-          # 注意：make 目标是 .dtb（kbuild 规则），不是 .dts 源文件
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "$DTB"
+          # 注意：arm64 kbuild 会自动加 arch/arm64/boot/dts/ 前缀，
+          # 目标必须用 vendor 目录相对形式（rockchip/xxx.dtb），传全路径会翻倍
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "rockchip/${DTS_NAME}.dtb"
           ls -lh "$DTB"
 
       - name: fdtget 红线断言（对照设备实测事实）
