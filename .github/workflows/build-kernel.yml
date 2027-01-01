@@ -1,36 +1,24 @@
-# 内核检查编译与发版（仅手动触发——须用户审批后触发）
-# mode=check：拉 armbian vendor 配置做 smoke/image 快检 + BSP 红线（不发版，约 1 小时）
-# mode=build：armbian 框架 KERNEL_ONLY 完整编译，linux-image/headers/dtb deb 发 Release
-#             （build-armbian 复用这些 deb 跳过内核重编译；板上可 dpkg -i 直接升级）
+# 内核完整编译与发版（仅手动触发——须用户审批后触发）
+# 流程：armbian 框架 KERNEL_ONLY 编译 linux-image/headers/dtb deb →
+#       BSP 红线把关（框架产出 .config）→ 通过才发 kernel Release
+#       （build-armbian 复用这些 deb 跳过内核重编译；板上可 dpkg -i 直接升级）
+# 设计：失败即修、成功即发版，无中间验证层（红线内嵌在发版前把关）
 name: build-kernel
 
 on:
   workflow_dispatch:
     inputs:
-      mode:
-        description: "模式（check=快检+红线不发版；build=完整编译+deb 发版）"
-        type: choice
-        options: [check, build]
-        default: check
-      kernel_branch:
-        description: "Ki-rara/linux-rockchip 分支（check 模式检出）"
-        type: string
-        default: rk-6.1-rkr7.2-m5
-      check_depth:
-        description: "check 模式深度（smoke=Image 快检；image=含板级 dtb）"
-        type: choice
-        options: [smoke, image]
-        default: smoke
-      kernel_config_url:
-        description: "check 模式 .config 来源（armbian vendor 配置；404 则回退树内 defconfig）"
-        type: string
-        default: "https://raw.githubusercontent.com/Ki-rara/build/rk3588s-m5-adapt/config/kernel/linux-rk35xx-vendor.config"
       build_branch:
-        description: "build 模式 Ki-rara/build 分支（框架与板卡配置）"
+        description: "Ki-rara/build 分支（框架与板卡配置）"
         type: string
         default: rk3588s-m5-adapt
+      release:
+        description: "框架 RELEASE（KERNEL_ONLY 下仅影响构建元数据）"
+        type: choice
+        options: [noble, resolute, trixie, bookworm]
+        default: noble
       notes:
-        description: "发版备注（写入 Release 正文，build 模式）"
+        description: "发版备注（写入 Release 正文）"
         type: string
         required: false
 
@@ -53,54 +41,47 @@ jobs:
           sudo docker image prune -af || true
           df -h /
 
-      # ============ check 模式：快检 + 红线 ============
-      - name: 安装交叉工具链（check）
-        if: ${{ inputs.mode == 'check' }}
+      - name: 准备构建环境
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-aarch64-linux-gnu make bc bison flex \
-            libssl-dev libelf-dev device-tree-compiler ccache u-boot-tools
+          sudo apt-get install -y -qq git curl ca-certificates ccache bc bison flex libssl-dev \
+            libelf-dev python3 python3-dev python3-setuptools swig device-tree-compiler u-boot-tools
 
-      - name: Checkout 内核仓库（check）
-        if: ${{ inputs.mode == 'check' }}
-        uses: actions/checkout@v4
-        with:
-          repository: Ki-rara/linux-rockchip
-          ref: ${{ inputs.kernel_branch }}
-          fetch-depth: 1
-
-      - name: 获取内核 .config（check）
-        if: ${{ inputs.mode == 'check' }}
+      - name: 拉取 Armbian build（个人适配分支）
         run: |
-          if curl -fsSL "${{ inputs.kernel_config_url }}" -o .config; then
-            echo "使用 armbian vendor 配置"
-          else
-            echo "回退：make defconfig"
-            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
-          fi
+          git clone --depth=1 --single-branch \
+            -b "${{ inputs.build_branch }}" \
+            https://github.com/Ki-rara/build.git /tmp/armbian-build
+          ls /tmp/armbian-build/config/boards/dawei-ai-m5.csc
 
-      - name: 编译（check：olddefconfig + Image，image 深度含 dtbs）
-        if: ${{ inputs.mode == 'check' }}
+      - name: 编译内核 deb（KERNEL_ONLY，不打包镜像）
+        working-directory: /tmp/armbian-build
         run: |
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          if [ "${{ inputs.check_depth }}" = "smoke" ]; then
-            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
-          else
-            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image dtbs
-          fi
-          ls -lh arch/arm64/boot/Image
+          ./compile.sh kernel \
+            BOARD=dawei-ai-m5 \
+            BRANCH=vendor \
+            RELEASE="${{ inputs.release }}"
+          echo "---- 产出的 deb ----"
+          ls -lh output/debs/*.deb || true
 
-      - name: BSP 驱动红线（check：panthor/rknpu/rkmpp 必须在配置中）
-        if: ${{ inputs.mode == 'check' }}
+      - name: BSP 红线（框架产出 .config，通过才发版）
+        working-directory: /tmp/armbian-build
         run: |
           fail=0
+          KCFG=$(ls -1 cache/sources/*/linux*/.config 2>/dev/null | head -1)
+          if [ -z "$KCFG" ] || [ ! -f "$KCFG" ]; then
+            echo "::error::未找到框架编译产出的内核 .config（cache/sources/*/linux*/.config）"
+            ls cache/sources/ 2>/dev/null || true
+            exit 1
+          fi
+          echo "检查 .config: $KCFG"
           # vendor 6.1：GPU=panthor 开源驱动（CSF Valhall，G610 适用；不用 mali 闭源），
           # NPU=rknpu、媒体=rkmpp（MPP_SERVICE 总开关 + RKVDEC2/RKVENC2 + VDPU2/VEPU2）
           # 符号名以 armbian linux-rk35xx-vendor.config 为准（ROCKCHIP_MPP 本体不存在）
           for opt in CONFIG_DRM_PANTHOR CONFIG_ROCKCHIP_RKNPU CONFIG_ROCKCHIP_MPP_SERVICE \
                      CONFIG_ROCKCHIP_MPP_RKVDEC2 CONFIG_ROCKCHIP_MPP_RKVENC2 \
                      CONFIG_ROCKCHIP_MPP_VDPU2 CONFIG_ROCKCHIP_MPP_VEPU2; do
-            if grep -qE "^$opt=(y|m)$" .config; then
+            if grep -qE "^$opt=(y|m)$" "$KCFG"; then
               echo "PASS $opt"
             else
               echo "::error::$opt 未启用（panthor 桌面加速/rkmpp/rknn 红线）"
@@ -108,74 +89,34 @@ jobs:
             fi
           done
           # mali kbase 与 panthor 二选一，本板走 panthor，kbase 应关闭避免争抢
-          if grep -qE "^CONFIG_MALI_BIFROST=y" .config; then
+          if grep -qE "^CONFIG_MALI_BIFROST=y" "$KCFG"; then
             echo "::error::CONFIG_MALI_BIFROST 已启用（本板走 panthor，应关闭）"
             fail=1
           else
             echo "PASS CONFIG_MALI_BIFROST 未启用（panthor 路线）"
           fi
+          # 板级 DTB 必须进了 deb（框架用 Ki-rara/linux-rockchip fork 分支）
+          if ls output/debs/linux-dtb-*rk35xx-vendor*.deb >/dev/null 2>&1; then
+            echo "PASS linux-dtb deb 已产出"
+          else
+            echo "::error::linux-dtb deb 缺失（框架未走 fork 分支或打包失败）"
+            fail=1
+          fi
           [ "$fail" = "0" ] || exit 1
 
-      - name: 板级 DTB 编译（check:image）
-        if: ${{ inputs.mode == 'check' && inputs.check_depth == 'image' }}
-        run: |
-          # arm64 单 dtb 目标需带 vendor 目录前缀
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- rockchip/rk3588s-dawei-ai-m5.dtb
-          ls -lh arch/arm64/boot/dts/rockchip/rk3588s-dawei-ai-m5.dtb
-
-      - name: 上传产物（check）
-        if: ${{ inputs.mode == 'check' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: kernel-check-${{ inputs.kernel_branch }}-${{ inputs.check_depth }}
-          path: |
-            arch/arm64/boot/Image
-            arch/arm64/boot/dts/rockchip/rk3588s-dawei-ai-m5.dtb
-            .config
-          retention-days: 30
-          if-no-files-found: warn
-
-      # ============ build 模式：armbian 框架完整编译 + deb 发版 ============
-      - name: 准备构建环境（build）
-        if: ${{ inputs.mode == 'build' }}
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq git curl ca-certificates ccache bc bison flex libssl-dev \
-            libelf-dev python3 python3-dev python3-setuptools swig device-tree-compiler u-boot-tools
-
-      - name: 拉取 Armbian build（build）
-        if: ${{ inputs.mode == 'build' }}
-        run: |
-          git clone --depth=1 --single-branch \
-            -b "${{ inputs.build_branch }}" \
-            https://github.com/Ki-rara/build.git /tmp/armbian-build
-
-      - name: 仅编译内核 deb（build：KERNEL_ONLY，不打包镜像）
-        if: ${{ inputs.mode == 'build' }}
-        working-directory: /tmp/armbian-build
-        run: |
-          ./compile.sh kernel \
-            BOARD=dawei-ai-m5 \
-            BRANCH=vendor
-          echo "---- 产出的 deb ----"
-          ls -lh output/debs/*.deb || true
-
-      - name: 记录构建信息（build）
-        if: ${{ inputs.mode == 'build' }}
+      - name: 记录构建信息
         run: |
           ls -lh /tmp/armbian-build/output/debs/*.deb | tee debs.list
           sha256sum /tmp/armbian-build/output/debs/*.deb | tee sha256.list
           (cd /tmp/armbian-build && git log -1 --format='build repo: %H%nbranch: ${{ inputs.build_branch }}') | tee build.info
           (cd /tmp/armbian-build/cache/sources/*/linux* 2>/dev/null && git log -1 --format='kernel: %H (%cd)' --date=short) | tee kernel.info || true
 
-      - name: 生成发版标题（build：内核_UTC+0时间）
-        if: ${{ inputs.mode == 'build' }}
+      - name: 生成发版标题（内核_UTC+0时间）
         run: |
           TAG="kernel-dawei-ai-m5_$(date -u +%Y-%m-%dT%H-%M-%SZ)"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
-      - name: 发布 kernel Release（build：deb 供镜像构建复用与板上 dpkg 升级）
-        if: ${{ inputs.mode == 'build' }}
+      - name: 发布 kernel Release（deb 供镜像构建复用与板上 dpkg 升级）
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
@@ -186,7 +127,7 @@ jobs:
             ## 包清单
             - linux-image-*-rk35xx-vendor（内核）
             - linux-headers-*-rk35xx-vendor（头文件）
-            - linux-dtb-*-rk35xx-vendor（设备树）
+            - linux-dtb-*-rk35xx-vendor（设备树，含 rk3588s-dawei-ai-m5.dtb）
             - 校验见 sha256.list
 
             ## 用法
@@ -196,8 +137,9 @@ jobs:
             ## 构建
             | 项 | 值 |
             | --- | --- |
-            | 内核分支 | ${{ inputs.kernel_branch }} |
+            | 内核分支 | Ki-rara/linux-rockchip@rk-6.1-rkr7.2-m5 |
             | build 分支 | ${{ inputs.build_branch }} |
+            | 框架 RELEASE | ${{ inputs.release }} |
 
             ## 备注
             ${{ inputs.notes }}
@@ -208,8 +150,7 @@ jobs:
             build.info
             kernel.info
 
-      - name: 上传产物备份（build）
-        if: ${{ inputs.mode == 'build' }}
+      - name: 上传产物备份
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.TAG }}
