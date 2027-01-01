@@ -17,9 +17,9 @@ on:
         options: [ubuntu-26.04, ubuntu-24.04, debian-13, debian-12]
         default: ubuntu-26.04
       desktop_level:
-        description: "桌面等级（cli=无桌面；mid=标准桌面；full=全功能桌面）"
+        description: "桌面等级（cli=无桌面；minimal/mid/full=桌面 tier，框架 25.x DESKTOP_TIER）"
         type: choice
-        options: [cli, mid, full]
+        options: [cli, minimal, mid, full]
         default: mid
       desktop_env:
         description: "桌面环境"
@@ -96,14 +96,16 @@ jobs:
             debian-12)    RELEASE="bookworm" ;;
           esac
           case "${{ inputs.desktop_level }}" in
-            cli)  BUILD_DESKTOP="no";  BUILD_MINIMAL="no";  FULL_DESKTOP="no" ;;
-            mid)  BUILD_DESKTOP="yes"; BUILD_MINIMAL="no";  FULL_DESKTOP="no" ;;
-            full) BUILD_DESKTOP="yes"; BUILD_MINIMAL="no";  FULL_DESKTOP="yes" ;;
+            cli)     BUILD_DESKTOP="no";  DESKTOP_TIER="" ;;
+            minimal) BUILD_DESKTOP="yes"; DESKTOP_TIER="minimal" ;;
+            mid)     BUILD_DESKTOP="yes"; DESKTOP_TIER="mid" ;;
+            full)    BUILD_DESKTOP="yes"; DESKTOP_TIER="full" ;;
           esac
+          # 注：FULL_DESKTOP 已废弃（框架 25.x 由 DESKTOP_TIER 接管）；缺 DESKTOP_TIER 会弹交互 dialog，CI 必须显式传入
           echo "RELEASE=$RELEASE" >> "$GITHUB_ENV"
           echo "BUILD_DESKTOP=$BUILD_DESKTOP" >> "$GITHUB_ENV"
-          echo "BUILD_MINIMAL=$BUILD_MINIMAL" >> "$GITHUB_ENV"
-          echo "FULL_DESKTOP=$FULL_DESKTOP" >> "$GITHUB_ENV"
+          echo "DESKTOP_TIER=$DESKTOP_TIER" >> "$GITHUB_ENV"
+          echo "BUILD_MINIMAL=no" >> "$GITHUB_ENV"
 
       - name: 预取内核 deb 缓存（复用 build-kernel 发版，跳过内核重编译）
         if: ${{ inputs.kernel_debs_release != '' && inputs.kernel_debs_release != 'none' }}
@@ -134,14 +136,15 @@ jobs:
         working-directory: /tmp/armbian-build
         run: |
           # ENABLE_EXTENSIONS=ccache：框架编译缓存后端；CCACHE_DIR 供 actions/cache 持久化
+          # DESKTOP_TIER：25.x 桌面等级（缺省会弹交互 dialog，CI 必传）
           CCACHE_DIR=/tmp/armbian-build/cache/ccache ENABLE_EXTENSIONS=ccache \
             ./compile.sh build \
             BOARD="${{ inputs.board }}" \
             BRANCH="${{ inputs.kernel_branch }}" \
             RELEASE="${RELEASE}" \
             BUILD_DESKTOP="${BUILD_DESKTOP}" \
+            DESKTOP_TIER="${DESKTOP_TIER}" \
             BUILD_MINIMAL="${BUILD_MINIMAL}" \
-            FULL_DESKTOP="${FULL_DESKTOP}" \
             DESKTOP_ENVIRONMENT="${{ inputs.desktop_env }}" \
             KERNEL_CONFIGURE=no \
             BUILD_KIT=no
@@ -182,7 +185,7 @@ jobs:
             | 项 | 值 |
             | --- | --- |
             | 发行版 | ${{ inputs.release }}（RELEASE=${{ env.RELEASE }}） |
-            | 桌面 | ${{ inputs.desktop_level }} / ${{ inputs.desktop_env }}（GPU: panthor 开源驱动） |
+            | 桌面 | ${{ inputs.desktop_level }} / ${{ inputs.desktop_env }}（DESKTOP_TIER=${{ env.DESKTOP_TIER || '无' }}，GPU: panthor 开源驱动） |
             | 内核分支 | ${{ inputs.kernel_branch }}（vendor 6.1 rk-6.1-rkr7.2-m5） |
             | 内核来源 | ${{ env.KERNEL_CACHE_STATUS || '现场编译（未启用缓存）' }} |
             | build 分支 | ${{ inputs.build_branch }} |
