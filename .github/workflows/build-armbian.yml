@@ -80,7 +80,7 @@ jobs:
           ls /tmp/armbian-build/config/boards/dawei-ai-m5.csc
 
       - name: 恢复 ccache 缓存（与 build-kernel 共享，重编译分钟级提速）
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/armbian-build/cache/ccache
           key: armbian-ccache-${{ github.run_id }}
@@ -149,6 +149,35 @@ jobs:
             KERNEL_CONFIGURE=no \
             BUILD_KIT=no
           ls -lh output/images/ || true
+
+      - name: 保存 ccache 缓存（失败也保存，避免编译成果丢失）
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/armbian-build/cache/ccache
+          key: armbian-ccache-${{ github.run_id }}
+
+      - name: 检测内核缓存复用结果（对比 deb mtime）
+        if: ${{ inputs.kernel_debs_release != '' && inputs.kernel_debs_release != 'none' }}
+        working-directory: /tmp/armbian-build
+        run: |
+          # stamp 记录下载时刻 mtime，逐一对比：全部未变 → 框架跳过内核重编译，缓存生效
+          status=used
+          while read -r f ts; do
+            now=$(stat -c '%Y' "$f" 2>/dev/null || echo 0)
+            if [ "$now" != "$ts" ]; then
+              status=recompiled
+              echo "mtime 变化（框架重新编译）：$f"
+              break
+            fi
+          done < /tmp/kernel-cache.stamp
+          if [ "$status" = "used" ]; then
+            echo "KERNEL_CACHE_STATUS=缓存复用（${{ env.KERNEL_CACHE_REL }}，跳过内核编译）" >> "$GITHUB_ENV"
+            echo "内核缓存复用生效"
+          else
+            echo "KERNEL_CACHE_STATUS=现场编译（缓存版本不匹配或框架重编）" >> "$GITHUB_ENV"
+            echo "::warning::内核 deb 缓存未被复用，框架重新编译了内核（版本不匹配时属正常行为）"
+          fi
 
       - name: 记录产物与构建信息（镜像 + 内核/头文件/DTB deb 包）
         run: |
