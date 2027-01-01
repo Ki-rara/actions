@@ -1,43 +1,45 @@
-# Armbian 缂栬瘧 + 鍙戠増锛堜粎鎵嬪姩瑙﹀彂鈥斺€旂紪璇戦』鐢ㄦ埛瀹℃壒鍚庤嚜琛岀偣鍑?Run锛?# 鍙戠増鏍囬锛氳澶囧悕_UTC+0 鏃堕棿锛堝 dawei-ai-m5_2026-12-31T22-30-00Z锛?# 榛樿鍙傛暟锛歶buntu 26.04 路 mid 妗岄潰 路 KDE
+# Armbian 编译 + 发版（仅手动触发——编译须用户审批后自行点击 Run）
+# 发版标题：设备名_UTC+0 时间（如 dawei-ai-m5_2026-12-31T22-30-00Z）
+# 默认参数：ubuntu 26.04 · mid 桌面 · KDE
 name: build-armbian
 
 on:
   workflow_dispatch:
     inputs:
       board:
-        description: "璁惧锛堝喅瀹?Release 鏍囬鍓嶇紑涓?boards/ 鍏冩暟鎹級"
+        description: "设备（决定 Release 标题前缀与 boards/ 元数据）"
         type: choice
         options: [dawei-ai-m5]
         default: dawei-ai-m5
       release:
-        description: "鍙戣鐗堢増鏈?
+        description: "发行版版本"
         type: choice
         options: [ubuntu-26.04, ubuntu-24.04, debian-13, debian-12]
         default: ubuntu-26.04
       desktop_level:
-        description: "妗岄潰绛夌骇锛坈li=鏃犳闈紱minimal/mid/full=妗岄潰 tier锛屾鏋?25.x DESKTOP_TIER锛?
+        description: "桌面等级（cli=无桌面；minimal/mid/full=桌面 tier，框架 25.x DESKTOP_TIER）"
         type: choice
         options: [cli, minimal, mid, full]
         default: mid
       desktop_env:
-        description: "妗岄潰鐜锛坅rmbian-configng YAML 鍚堟硶鍚嶏細kde-plasma/gnome/xfce锛?
+        description: "桌面环境（armbian-configng YAML 合法名：kde-plasma/gnome/xfce）"
         type: choice
         options: [kde-plasma, gnome, xfce]
         default: kde-plasma
       build_branch:
-        description: "Ki-rara/build 浠撳簱鍒嗘敮"
+        description: "Ki-rara/build 仓库分支"
         type: string
         default: rk3588s-m5-adapt
       kernel_branch:
-        description: "BRANCH锛坴endor=6.1 rkr7.2锛?
+        description: "BRANCH（vendor=6.1 rkr7.2）"
         type: string
         default: vendor
       kernel_debs_release:
-        description: "澶嶇敤 build-kernel 鍙戠殑鍐呮牳 deb锛坙atest=鏈€杩戜竴娆?kernel release锛沶one=鐜板満缂栬瘧鍐呮牳锛?
+        description: "复用 build-kernel 发的内核 deb（latest=最近一次 kernel release；none=现场编译内核）"
         type: string
         default: latest
       notes:
-        description: "鍙戠増澶囨敞锛堝啓鍏?Release 姝ｆ枃锛?
+        description: "发版备注（写入 Release 正文）"
         type: string
         required: false
 
@@ -53,30 +55,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
-      - name: Checkout actions 浠撳簱锛堣澶囧厓鏁版嵁锛?        uses: actions/checkout@v4
+      - name: Checkout actions 仓库（设备元数据）
+        uses: actions/checkout@v4
 
-      - name: 閲婃斁纾佺洏绌洪棿
+      - name: 释放磁盘空间
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache/CodeQL || true
           sudo docker image prune -af || true
           df -h /
 
-      - name: 鍑嗗鏋勫缓鐜
+      - name: 准备构建环境
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq git curl ca-certificates ccache bc bison flex libssl-dev \
             python3 python3-dev python3-setuptools swig device-tree-compiler u-boot-tools
-          # Armbian 妗嗘灦浼氬湪闇€瑕佹椂鑷琛ヨ鍏朵綑渚濊禆
+          # Armbian 框架会在需要时自行补装其余依赖
 
-      - name: 鎷夊彇 Armbian build锛堜釜浜洪€傞厤鍒嗘敮锛岄潪渚靛叆寮忥級
+      - name: 拉取 Armbian build（个人适配分支，非侵入式）
         run: |
           git clone --depth=1 --single-branch \
             -b "${{ inputs.build_branch }}" \
             https://github.com/Ki-rara/build.git /tmp/armbian-build
           ls /tmp/armbian-build/config/boards/dawei-ai-m5.csc
 
-      - name: 鎭㈠ ccache 缂撳瓨锛堜笌 build-kernel 鍏变韩锛岄噸缂栬瘧鍒嗛挓绾ф彁閫燂級
+      - name: 恢复 ccache 缓存（与 build-kernel 共享，重编译分钟级提速）
         uses: actions/cache/restore@v4
         with:
           path: /tmp/armbian-build/cache/ccache
@@ -84,9 +87,10 @@ jobs:
           restore-keys: |
             armbian-ccache-
 
-      - name: 鍙傛暟鏄犲皠锛堝彂琛岀増 鈫?Armbian RELEASE锛?        run: |
+      - name: 参数映射（发行版 → Armbian RELEASE）
+        run: |
           case "${{ inputs.release }}" in
-            ubuntu-26.04) RELEASE="resolute" ;;  # 26.04 LTS 浠ｅ彿锛涜嫢妗嗘灦鏆備笉鏀寔浼氭樉寮忔姤閿欙紝鍥為€€閫?24.04
+            ubuntu-26.04) RELEASE="resolute" ;;  # 26.04 LTS 代号；若框架暂不支持会显式报错，回退选 24.04
             ubuntu-24.04) RELEASE="noble" ;;
             debian-13)    RELEASE="trixie" ;;
             debian-12)    RELEASE="bookworm" ;;
@@ -97,38 +101,45 @@ jobs:
             mid)     BUILD_DESKTOP="yes"; DESKTOP_TIER="mid" ;;
             full)    BUILD_DESKTOP="yes"; DESKTOP_TIER="full" ;;
           esac
-          # 娉細FULL_DESKTOP 宸插簾寮冿紙妗嗘灦 25.x 鐢?DESKTOP_TIER 鎺ョ锛夛紱缂?DESKTOP_TIER 浼氬脊浜や簰 dialog锛孋I 蹇呴』鏄惧紡浼犲叆
+          # 注：FULL_DESKTOP 已废弃（框架 25.x 由 DESKTOP_TIER 接管）；缺 DESKTOP_TIER 会弹交互 dialog，CI 必须显式传入
           echo "RELEASE=$RELEASE" >> "$GITHUB_ENV"
           echo "BUILD_DESKTOP=$BUILD_DESKTOP" >> "$GITHUB_ENV"
           echo "DESKTOP_TIER=$DESKTOP_TIER" >> "$GITHUB_ENV"
           echo "BUILD_MINIMAL=no" >> "$GITHUB_ENV"
 
-      - name: 棰勫彇鍐呮牳 deb 缂撳瓨锛堝鐢?build-kernel 鍙戠増锛岃烦杩囧唴鏍搁噸缂栬瘧锛?        if: ${{ inputs.kernel_debs_release != '' && inputs.kernel_debs_release != 'none' }}
+      - name: 预取内核 deb 缓存（复用 build-kernel 发版，跳过内核重编译）
+        if: ${{ inputs.kernel_debs_release != '' && inputs.kernel_debs_release != 'none' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REL="${{ inputs.kernel_debs_release }}"
           if [ "$REL" = "latest" ]; then
-            # releases API 榛樿鎸夊垱寤烘椂闂村€掑簭锛岀涓€涓?kernel 寮€澶寸殑鍗虫渶杩戜竴娆?            # R21a锛氬吋瀹?kernel-* 涓庢敼鍚嶄负 kernel 鐨勪袱绉?tag锛坰tarts with "kernel"锛?            REL=$(gh api "repos/${{ github.repository }}/releases" \
-              --jq '[.[] | select(.tag_name | startswith("kernel"))][0].tag_name')
+            # releases API 默认按创建时间倒序，第一个 kernel- 开头的即最近一次
+            REL=$(gh api "repos/${{ github.repository }}/releases" \
+              --jq '[.[] | select(.tag_name | startswith("kernel-"))][0].tag_name')
             if [ -z "$REL" ] || [ "$REL" = "null" ]; then
-              echo "::error::鏈壘鍒?kernel* Release锛氳鍏堣繍琛?build-kernel锛屾垨灏?kernel_debs_release 璁句负 none 鐜板満缂栬瘧"
+              echo "::error::未找到 kernel-* Release：请先运行 build-kernel，或将 kernel_debs_release 设为 none 现场编译"
               exit 1
             fi
           fi
-          echo "澶嶇敤鍐呮牳 Release: $REL"
+          echo "复用内核 Release: $REL"
           cd /tmp/armbian-build
           mkdir -p output/debs
           gh release download "$REL" --repo "${{ github.repository }}" \
             --pattern '*.deb' --dir output/debs --clobber
           ls -lh output/debs/*.deb
-          # 璁板綍涓嬭浇鏃跺埢 sha256锛堜緵缂栬瘧鍚庡垽鏂槸鍚﹀鐢細鍐呭涓嶅彉=妗嗘灦鏈噸缂栵紱
-          # mtime 娉曚笉鍙潬鈥斺€旀鏋?reversion 闃舵浼氶噸鏂?copy deb 瀵艰嚧 mtime 鍙樺寲锛?          sha256sum output/debs/*.deb | tee /tmp/kernel-cache.sha
+          # 记录下载时刻 sha256（供编译后判断是否复用：内容不变=框架未重编；
+          # mtime 法不可靠——框架 reversion 阶段会重新 copy deb 导致 mtime 变化）
+          sha256sum output/debs/*.deb | tee /tmp/kernel-cache.sha
           echo "KERNEL_CACHE_REL=$REL" >> "$GITHUB_ENV"
 
-      - name: 缂栬瘧 Armbian锛坧anthor/rkmpp/rknn BSP 鍏ㄩ噺 vendor 6.1锛?        working-directory: /tmp/armbian-build
+      - name: 编译 Armbian（panthor/rkmpp/rknn BSP 全量 vendor 6.1）
+        working-directory: /tmp/armbian-build
         run: |
-          # ccache 缁?csc 鐨?ENABLE_EXTENSIONS="ccache" 澹版槑锛堝鍣ㄥ唴鐢熸晥锛屽嬁鐢?env 鍓嶇紑锛?          # DESKTOP_TIER锛?5.x 妗岄潰绛夌骇锛堢己鐪佷細寮逛氦浜?dialog锛孋I 蹇呬紶锛?          # COMPRESS_OUTPUTIMAGE锛氭鏋跺唴寤哄鍣ㄥ唴鍘嬬缉锛坮oot 韬唤鏃犲睘涓婚棶棰橈紝鑷姩浜?.sha锛?          ./compile.sh build \
+          # ccache 经 csc 的 ENABLE_EXTENSIONS="ccache" 声明（容器内生效，勿用 env 前缀）
+          # DESKTOP_TIER：25.x 桌面等级（缺省会弹交互 dialog，CI 必传）
+          # COMPRESS_OUTPUTIMAGE：框架内建容器内压缩（root 身份无属主问题，自动产 .sha）
+          ./compile.sh build \
             BOARD="${{ inputs.board }}" \
             BRANCH="${{ inputs.kernel_branch }}" \
             RELEASE="${RELEASE}" \
@@ -142,44 +153,46 @@ jobs:
             BUILD_KIT=no
           ls -lh output/images/ || true
 
-      - name: 淇濆瓨 ccache 缂撳瓨锛堝け璐ヤ篃淇濆瓨锛岄伩鍏嶇紪璇戞垚鏋滀涪澶憋級
+      - name: 保存 ccache 缓存（失败也保存，避免编译成果丢失）
         if: always()
         uses: actions/cache/save@v4
         with:
           path: /tmp/armbian-build/cache/ccache
           key: armbian-ccache-${{ github.run_id }}
 
-      - name: 妫€娴嬪唴鏍哥紦瀛樺鐢ㄧ粨鏋滐紙瀵规瘮 deb sha256锛?        if: ${{ inputs.kernel_debs_release != '' && inputs.kernel_debs_release != 'none' }}
+      - name: 检测内核缓存复用结果（对比 deb sha256）
+        if: ${{ inputs.kernel_debs_release != '' && inputs.kernel_debs_release != 'none' }}
         working-directory: /tmp/armbian-build
         run: |
-          # sha256 涓€鑷?鈫?妗嗘灦璺宠繃鍐呮牳閲嶇紪璇戯紝缂撳瓨鐢熸晥锛坮eversion 閲?copy 涓嶆敼鍐呭锛?          status=used
+          # sha256 一致 → 框架跳过内核重编译，缓存生效（reversion 重 copy 不改内容）
+          status=used
           while read -r sum f; do
             now=$(sha256sum "$f" 2>/dev/null | awk '{print $1}')
             if [ "$now" != "$sum" ]; then
               status=recompiled
-              echo "鍐呭鍙樺寲锛堟鏋堕噸鏂扮紪璇戯級锛?f"
+              echo "内容变化（框架重新编译）：$f"
               break
             fi
           done < /tmp/kernel-cache.sha
           if [ "$status" = "used" ]; then
-            echo "KERNEL_CACHE_STATUS=缂撳瓨澶嶇敤锛?{{ env.KERNEL_CACHE_REL }}锛岃烦杩囧唴鏍哥紪璇戯級" >> "$GITHUB_ENV"
-            echo "鍐呮牳缂撳瓨澶嶇敤鐢熸晥"
+            echo "KERNEL_CACHE_STATUS=缓存复用（${{ env.KERNEL_CACHE_REL }}，跳过内核编译）" >> "$GITHUB_ENV"
+            echo "内核缓存复用生效"
           else
-            echo "KERNEL_CACHE_STATUS=鐜板満缂栬瘧锛堢紦瀛樼増鏈笉鍖归厤鎴栨鏋堕噸缂栵級" >> "$GITHUB_ENV"
-            echo "::warning::鍐呮牳 deb 缂撳瓨鏈澶嶇敤锛屾鏋堕噸鏂扮紪璇戜簡鍐呮牳锛堢増鏈笉鍖归厤鏃跺睘姝ｅ父琛屼负锛?
+            echo "KERNEL_CACHE_STATUS=现场编译（缓存版本不匹配或框架重编）" >> "$GITHUB_ENV"
+            echo "::warning::内核 deb 缓存未被复用，框架重新编译了内核（版本不匹配时属正常行为）"
           fi
 
-      - name: 闀滃儚瓒呴檺鍒嗗嵎妫€鏌ワ紙Release 鍗曟枃浠?2GB 涓婇檺锛屽帇缂╁凡鐢辨鏋跺畬鎴愶級
+      - name: 镜像超限分卷检查（Release 单文件 2GB 上限，压缩已由框架完成）
         run: |
           cd /tmp/armbian-build/output/images
-          # 妗嗘灦宸蹭骇鍑?.img.xz锛堝鍣ㄥ唴 root 鍘嬬缉 + .sha 鏍￠獙锛夛紱姝ゅ浠呭鐞?2GB 涓婇檺
+          # 框架已产出 .img.xz（容器内 root 压缩 + .sha 校验）；此处仅处理 2GB 上限
           LIMIT=1999000000
           for XZ in *.img.xz; do
             [ -f "$XZ" ] || continue
             SZ=$(stat -c%s "$XZ")
             echo "$XZ = $SZ bytes"
             if [ "$SZ" -ge "$LIMIT" ]; then
-              echo "::warning::$XZ 瓒?2GB锛屽垎鍗蜂负 2GB 鍗凤紙.partNN锛屼笅杞藉悗 cat 鍚堝苟锛?
+              echo "::warning::$XZ 超 2GB，分卷为 2GB 卷（.partNN，下载后 cat 合并）"
               sudo split -b "$LIMIT" -d --numeric-suffixes "$XZ" "$XZ.part"
               sudo rm -f "$XZ"
               ls -lh "$XZ".part* || true
@@ -187,23 +200,25 @@ jobs:
           done
           ls -lh
 
-      - name: 璁板綍浜х墿涓庢瀯寤轰俊鎭紙闀滃儚 + 鍐呮牳/澶存枃浠?DTB deb 鍖咃級
+      - name: 记录产物与构建信息（镜像 + 内核/头文件/DTB deb 包）
         run: |
           ls -lh /tmp/armbian-build/output/images/ | tee images.list
-          echo "---- deb 鍖?----" | tee -a images.list
+          echo "---- deb 包 ----" | tee -a images.list
           ls -lh /tmp/armbian-build/output/debs/*.deb 2>/dev/null | tee -a images.list || true
           sha256sum /tmp/armbian-build/output/images/* /tmp/armbian-build/output/debs/*.deb 2>/dev/null | tee sha256.list || true
           (cd /tmp/armbian-build && git log -1 --format='build repo: %H%nbranch: ${{ inputs.build_branch }}') | tee build.info
 
-      - name: 鐢熸垚鍙戠増鏍囬锛堣澶囧悕_UTC+0鏃堕棿锛?        run: |
+      - name: 生成发版标题（设备名_UTC+0时间）
+        run: |
           TAG="${{ inputs.board }}_$(date -u +%Y-%m-%dT%H-%M-%SZ)"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
 
-      - name: Board 鍏冩暟鎹敞鍏?        id: board_yml
+      - name: Board 元数据注入
+        id: board_yml
         run: |
           { echo 'content<<EOF'; cat "boards/${{ inputs.board }}.yml"; echo EOF; } >> "$GITHUB_OUTPUT"
 
-      - name: 鍙戝竷 Release锛堝惈璁惧鍩烘湰鎯呭喌涓庡娉級
+      - name: 发布 Release（含设备基本情况与备注）
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
@@ -211,26 +226,29 @@ jobs:
           body: |
             # ${{ inputs.board }}
 
-            ## 璁惧鍩烘湰鎯呭喌
+            ## 设备基本情况
             ```yaml
             ${{ env.BOARD_YML }}
             ```
 
-            ## 鏋勫缓鍙傛暟
-            | 椤?| 鍊?|
+            ## 构建参数
+            | 项 | 值 |
             | --- | --- |
-            | 鍙戣鐗?| ${{ inputs.release }}锛圧ELEASE=${{ env.RELEASE }}锛?|
-            | 妗岄潰 | ${{ inputs.desktop_level }} / ${{ inputs.desktop_env }}锛圖ESKTOP_TIER=${{ env.DESKTOP_TIER || '鏃? }}锛孏PU: panthor 寮€婧愰┍鍔級 |
-            | 鍐呮牳鍒嗘敮 | ${{ inputs.kernel_branch }}锛坴endor 6.1 rk-6.1-rkr7.2-m5锛?|
-            | 鍐呮牳鏉ユ簮 | ${{ env.KERNEL_CACHE_STATUS || '鐜板満缂栬瘧锛堟湭鍚敤缂撳瓨锛? }} |
-            | build 鍒嗘敮 | ${{ inputs.build_branch }} |
-            | 鍒嗗尯甯冨眬 | GPT锛氱嫭绔?/boot fat 鍒嗗尯锛堟鏋堕粯璁?1024MiB锛? / ext4锛堥暅鍍忓唴浠呮湰鏉?DTB锛?|
-            | deb 鍖?| linux-image / linux-headers / linux-dtb锛坮k35xx vendor锛夐殢鐗堥檮甯?|
-            | 浜х墿鏍￠獙 | 瑙?sha256.list 闄勪欢 |
+            | 发行版 | ${{ inputs.release }}（RELEASE=${{ env.RELEASE }}） |
+            | 桌面 | ${{ inputs.desktop_level }} / ${{ inputs.desktop_env }}（DESKTOP_TIER=${{ env.DESKTOP_TIER || '无' }}，GPU: panthor 开源驱动） |
+            | 内核分支 | ${{ inputs.kernel_branch }}（vendor 6.1 rk-6.1-rkr7.2-m5） |
+            | 内核来源 | ${{ env.KERNEL_CACHE_STATUS || '现场编译（未启用缓存）' }} |
+            | build 分支 | ${{ inputs.build_branch }} |
+            | 分区布局 | /boot 512MB ext4 独立分区 + / ext4（镜像内仅本板 DTB） |
+            | deb 包 | linux-image / linux-headers / linux-dtb（rk35xx vendor）随版附带 |
+            | 产物校验 | 见 sha256.list 附件 |
 
-            ## 闀滃儚鍒峰啓
-            - 鍗曟枃浠讹紙.img.xz锛夛細`xz -d 闀滃儚.img.xz` 瑙ｅ帇锛屽啀鐢?balenaEtcher / `dd` 鍐欏叆 microSD锛?            - 鍒嗗嵎锛?img.xz.partNN锛夛細鍏?`cat 闀滃儚.img.xz.part* > 闀滃儚.img.xz` 鍚堝苟锛屽啀瑙ｅ帇鍐欏叆锛?            - 棣栨涓婄數锛氭彃鍗″惎鍔紝鏍瑰垎鍖鸿嚜鍔ㄦ墿瀹瑰埌鏁村崱锛沴oader 閿紙鎸変綇涓婄數锛夎繘 rockusb銆?
-            ## 澶囨敞
+            ## 镜像刷写
+            - 单文件（.img.xz）：`xz -d 镜像.img.xz` 解压，再用 balenaEtcher / `dd` 写入 microSD；
+            - 分卷（.img.xz.partNN）：先 `cat 镜像.img.xz.part* > 镜像.img.xz` 合并，再解压写入；
+            - 首次上电：插卡启动，根分区自动扩容到整卡；loader 键（按住上电）进 rockusb。
+
+            ## 备注
             ${{ inputs.notes }}
           files: |
             /tmp/armbian-build/output/images/*
@@ -241,7 +259,7 @@ jobs:
         env:
           BOARD_YML: ${{ steps.board_yml.outputs.content }}
 
-      - name: 涓婁紶浜х墿锛圧elease 涔嬪鐨?90 澶╁浠斤級
+      - name: 上传产物（Release 之外的 90 天备份）
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.TAG }}
