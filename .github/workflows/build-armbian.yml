@@ -128,8 +128,9 @@ jobs:
           gh release download "$REL" --repo "${{ github.repository }}" \
             --pattern '*.deb' --dir output/debs --clobber
           ls -lh output/debs/*.deb
-          # 记录下载时刻 mtime，供编译后判断框架是否复用了缓存（mtime 未变=未重编译）
-          stat -c '%n %Y' output/debs/*.deb | tee /tmp/kernel-cache.stamp
+          # 记录下载时刻 sha256（供编译后判断是否复用：内容不变=框架未重编；
+          # mtime 法不可靠——框架 reversion 阶段会重新 copy deb 导致 mtime 变化）
+          sha256sum output/debs/*.deb | tee /tmp/kernel-cache.sha
           echo "KERNEL_CACHE_REL=$REL" >> "$GITHUB_ENV"
 
       - name: 编译 Armbian（panthor/rkmpp/rknn BSP 全量 vendor 6.1）
@@ -156,20 +157,20 @@ jobs:
           path: /tmp/armbian-build/cache/ccache
           key: armbian-ccache-${{ github.run_id }}
 
-      - name: 检测内核缓存复用结果（对比 deb mtime）
+      - name: 检测内核缓存复用结果（对比 deb sha256）
         if: ${{ inputs.kernel_debs_release != '' && inputs.kernel_debs_release != 'none' }}
         working-directory: /tmp/armbian-build
         run: |
-          # stamp 记录下载时刻 mtime，逐一对比：全部未变 → 框架跳过内核重编译，缓存生效
+          # sha256 一致 → 框架跳过内核重编译，缓存生效（reversion 重 copy 不改内容）
           status=used
-          while read -r f ts; do
-            now=$(stat -c '%Y' "$f" 2>/dev/null || echo 0)
-            if [ "$now" != "$ts" ]; then
+          while read -r sum f; do
+            now=$(sha256sum "$f" 2>/dev/null | awk '{print $1}')
+            if [ "$now" != "$sum" ]; then
               status=recompiled
-              echo "mtime 变化（框架重新编译）：$f"
+              echo "内容变化（框架重新编译）：$f"
               break
             fi
-          done < /tmp/kernel-cache.stamp
+          done < /tmp/kernel-cache.sha
           if [ "$status" = "used" ]; then
             echo "KERNEL_CACHE_STATUS=缓存复用（${{ env.KERNEL_CACHE_REL }}，跳过内核编译）" >> "$GITHUB_ENV"
             echo "内核缓存复用生效"
@@ -183,8 +184,8 @@ jobs:
           cd /tmp/armbian-build/output/images
           for IMG in *.img; do
             [ -f "$IMG" ] || continue
-            echo "xz 极限压缩 $IMG（-9e 多线程，耗时较长但体积最小）..."
-            xz -T0 -9e "$IMG"
+            echo "xz 压缩 $IMG（-6 标准级多线程，速度/体积均衡；sudo 避免 root 组属主复制失败）..."
+            sudo xz -T0 -6 "$IMG"
           done
           # GitHub Release 资产单文件上限 2GiB：压缩后仍超限则分卷（下载后 cat 合并再解压）
           LIMIT=1999000000
