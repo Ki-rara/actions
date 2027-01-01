@@ -22,10 +22,10 @@ on:
         options: [cli, minimal, mid, full]
         default: mid
       desktop_env:
-        description: "桌面环境"
+        description: "桌面环境（armbian-configng YAML 合法名：kde-plasma/gnome/xfce）"
         type: choice
-        options: [kde, gnome, xfce]
-        default: kde
+        options: [kde-plasma, gnome, xfce]
+        default: kde-plasma
       build_branch:
         description: "Ki-rara/build 仓库分支"
         type: string
