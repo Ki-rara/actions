@@ -53,6 +53,14 @@ jobs:
             https://github.com/Ki-rara/build.git /tmp/armbian-build
           ls /tmp/armbian-build/config/boards/dawei-ai-m5.csc
 
+      - name: 恢复 ccache 缓存（重编译分钟级提速）
+        uses: actions/cache@v4
+        with:
+          path: /tmp/armbian-build/cache/ccache
+          key: armbian-ccache-${{ github.run_id }}
+          restore-keys: |
+            armbian-ccache-
+
       - name: 参数映射（发行版 → Armbian RELEASE）
         run: |
           case "${{ inputs.release }}" in
@@ -67,7 +75,10 @@ jobs:
       - name: 编译内核 deb（KERNEL_ONLY，不打包镜像）
         working-directory: /tmp/armbian-build
         run: |
-          ./compile.sh kernel \
+          # ENABLE_EXTENSIONS=ccache：框架 25.x 的编译缓存后端（旧 USE_CCACHE 已废弃）
+          # CCACHE_DIR：显式指向挂载目录，供 actions/cache 持久化
+          CCACHE_DIR=/tmp/armbian-build/cache/ccache ENABLE_EXTENSIONS=ccache \
+            ./compile.sh kernel \
             BOARD=dawei-ai-m5 \
             BRANCH=vendor \
             RELEASE="${RELEASE}"
@@ -78,7 +89,10 @@ jobs:
         working-directory: /tmp/armbian-build
         run: |
           fail=0
-          KCFG=$(ls -1 cache/sources/*/linux*/.config 2>/dev/null | head -1)
+          # 框架 25.x 源码布局：cache/sources/linux-kernel-worktree（单层，含 .config）
+          KCFG=$(ls -1 cache/sources/linux-kernel-worktree/.config \
+                       cache/sources/*/.config \
+                       cache/sources/*/linux*/.config 2>/dev/null | head -1)
           if [ -z "$KCFG" ] || [ ! -f "$KCFG" ]; then
             echo "::error::未找到框架编译产出的内核 .config（cache/sources/*/linux*/.config）"
             ls cache/sources/ 2>/dev/null || true
@@ -105,8 +119,9 @@ jobs:
           else
             echo "PASS CONFIG_MALI_BIFROST 未启用（panthor 路线）"
           fi
-          # 板级 DTB 必须进了 deb（框架用 Ki-rara/linux-rockchip fork 分支）
-          if ls output/debs/linux-dtb-*rk35xx-vendor*.deb >/dev/null 2>&1; then
+          # 板级 DTB 必须进了 deb（框架用 Ki-rara/linux-rockchip fork 分支；
+          # 实际产出名：linux-dtb-vendor-rk35xx_<rev>_arm64__<ver>.deb）
+          if ls output/debs/linux-dtb-*vendor-rk35xx*.deb >/dev/null 2>&1; then
             echo "PASS linux-dtb deb 已产出"
           else
             echo "::error::linux-dtb deb 缺失（框架未走 fork 分支或打包失败）"
@@ -119,7 +134,7 @@ jobs:
           ls -lh /tmp/armbian-build/output/debs/*.deb | tee debs.list
           sha256sum /tmp/armbian-build/output/debs/*.deb | tee sha256.list
           (cd /tmp/armbian-build && git log -1 --format='build repo: %H%nbranch: ${{ inputs.build_branch }}') | tee build.info
-          (cd /tmp/armbian-build/cache/sources/*/linux* 2>/dev/null && git log -1 --format='kernel: %H (%cd)' --date=short) | tee kernel.info || true
+          (cd /tmp/armbian-build/cache/sources/linux-kernel-worktree 2>/dev/null && git log -1 --format='kernel: %H (%cd)' --date=short) | tee kernel.info || true
 
       - name: 生成发版标题（内核_UTC+0时间）
         run: |
