@@ -79,6 +79,14 @@ jobs:
             https://github.com/Ki-rara/build.git /tmp/armbian-build
           ls /tmp/armbian-build/config/boards/dawei-ai-m5.csc
 
+      - name: 恢复 ccache 缓存（与 build-kernel 共享，重编译分钟级提速）
+        uses: actions/cache@v4
+        with:
+          path: /tmp/armbian-build/cache/ccache
+          key: armbian-ccache-${{ github.run_id }}
+          restore-keys: |
+            armbian-ccache-
+
       - name: 参数映射（发行版 → Armbian RELEASE）
         run: |
           case "${{ inputs.release }}" in
@@ -122,10 +130,12 @@ jobs:
           stat -c '%n %Y' output/debs/*.deb | tee /tmp/kernel-cache.stamp
           echo "KERNEL_CACHE_REL=$REL" >> "$GITHUB_ENV"
 
-      - name: 编译 Armbian（mali/rkmpp/rknn BSP 全量 vendor 6.1）
+      - name: 编译 Armbian（panthor/rkmpp/rknn BSP 全量 vendor 6.1）
         working-directory: /tmp/armbian-build
         run: |
-          ./compile.sh build \
+          # ENABLE_EXTENSIONS=ccache：框架编译缓存后端；CCACHE_DIR 供 actions/cache 持久化
+          CCACHE_DIR=/tmp/armbian-build/cache/ccache ENABLE_EXTENSIONS=ccache \
+            ./compile.sh build \
             BOARD="${{ inputs.board }}" \
             BRANCH="${{ inputs.kernel_branch }}" \
             RELEASE="${RELEASE}" \
