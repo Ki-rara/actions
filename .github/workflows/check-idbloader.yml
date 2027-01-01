@@ -43,9 +43,15 @@ jobs:
 
       - name: 选择 blob（LP4X DDR TPL + 最新 BL31）
         run: |
-          # M5 = LPDDR4X，选 lp4x TPL；BL31 选最高版本
-          TPL=$(ls -v rkbin/bin/rk35/rk3588_ddr_lp4_2112MHz_lp4x_v*.bin | tail -1)
-          BL31=$(ls -v rkbin/bin/rk35/rk3588_bl31_v*.elf | tail -1)
+          # rkbin 仓库检出于 rkbin/，目录结构为 rk35/（非 bin/rk35）；LP4X 板用 lp4/lp5 复用 blob
+          #（板上原厂为 v1.18，此处取最新版；如需对齐原厂可改精确文件名）
+          TPL=$(ls -v rkbin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v*.bin 2>/dev/null | tail -1)
+          BL31=$(ls -v rkbin/rk35/rk3588_bl31_v*.elf 2>/dev/null | tail -1)
+          if [ -z "$TPL" ] || [ -z "$BL31" ]; then
+            echo "::error::blob 选择失败（TPL='$TPL' BL31='$BL31'），检查 rkbin/rk35 目录"
+            ls rkbin/rk35/ | head -30
+            exit 1
+          fi
           echo "TPL=$TPL"   | tee -a "$GITHUB_ENV"
           echo "BL31=$BL31" | tee -a "$GITHUB_ENV"
 
@@ -56,11 +62,24 @@ jobs:
           make CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" \
             BL31="$GITHUB_WORKSPACE/$BL31" \
             ROCKCHIP_TPL="$GITHUB_WORKSPACE/$TPL"
+          # 产物存在性：没生成即失败（防止后续误判）
+          for f in idbloader.bin; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f 未生成（BL31/TPL 传入失败或打包步骤未执行）"
+              ls -lh . | head -20
+              exit 1
+            fi
+          done
           ls -lh idbloader.bin u-boot.itb uboot.img 2>/dev/null || true
 
       - name: 体积红线（BootROM 裸区 8MB，idbloader 实际需 <4MB）
         working-directory: u-boot
         run: |
+          # 先断言文件存在，防止缺失时误判为 0 字节而 PASS
+          if [ ! -f idbloader.bin ]; then
+            echo "::error::idbloader.bin 不存在"
+            exit 1
+          fi
           sz=$(stat -c%s idbloader.bin)
           echo "idbloader.bin = $sz bytes"
           if [ "$sz" -ge 4194304 ]; then

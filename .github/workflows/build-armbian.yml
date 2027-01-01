@@ -34,6 +34,10 @@ on:
         description: "BRANCH（vendor=6.1 rkr7.2）"
         type: string
         default: vendor
+      kernel_debs_release:
+        description: "复用 build-kernel 发的内核 deb（latest=最近一次 kernel release；none=现场编译内核）"
+        type: string
+        default: latest
       notes:
         description: "发版备注（写入 Release 正文）"
         type: string
@@ -93,6 +97,31 @@ jobs:
           echo "BUILD_MINIMAL=$BUILD_MINIMAL" >> "$GITHUB_ENV"
           echo "FULL_DESKTOP=$FULL_DESKTOP" >> "$GITHUB_ENV"
 
+      - name: 预取内核 deb 缓存（复用 build-kernel 发版，跳过内核重编译）
+        if: ${{ inputs.kernel_debs_release != '' && inputs.kernel_debs_release != 'none' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REL="${{ inputs.kernel_debs_release }}"
+          if [ "$REL" = "latest" ]; then
+            # releases API 默认按创建时间倒序，第一个 kernel- 开头的即最近一次
+            REL=$(gh api "repos/${{ github.repository }}/releases" \
+              --jq '[.[] | select(.tag_name | startswith("kernel-"))][0].tag_name')
+            if [ -z "$REL" ] || [ "$REL" = "null" ]; then
+              echo "::error::未找到 kernel-* Release：请先运行 build-kernel，或将 kernel_debs_release 设为 none 现场编译"
+              exit 1
+            fi
+          fi
+          echo "复用内核 Release: $REL"
+          cd /tmp/armbian-build
+          mkdir -p output/debs
+          gh release download "$REL" --repo "${{ github.repository }}" \
+            --pattern '*.deb' --dir output/debs --clobber
+          ls -lh output/debs/*.deb
+          # 记录下载时刻 mtime，供编译后判断框架是否复用了缓存（mtime 未变=未重编译）
+          stat -c '%n %Y' output/debs/*.deb | tee /tmp/kernel-cache.stamp
+          echo "KERNEL_CACHE_REL=$REL" >> "$GITHUB_ENV"
+
       - name: 编译 Armbian（mali/rkmpp/rknn BSP 全量 vendor 6.1）
         working-directory: /tmp/armbian-build
         run: |
@@ -145,6 +174,7 @@ jobs:
             | 发行版 | ${{ inputs.release }}（RELEASE=${{ env.RELEASE }}） |
             | 桌面 | ${{ inputs.desktop_level }} / ${{ inputs.desktop_env }}（GPU: panthor 开源驱动） |
             | 内核分支 | ${{ inputs.kernel_branch }}（vendor 6.1 rk-6.1-rkr7.2-m5） |
+            | 内核来源 | ${{ env.KERNEL_CACHE_STATUS || '现场编译（未启用缓存）' }} |
             | build 分支 | ${{ inputs.build_branch }} |
             | 分区布局 | /boot 512MB ext4 独立分区 + / ext4（镜像内仅本板 DTB） |
             | deb 包 | linux-image / linux-headers / linux-dtb（rk35xx vendor）随版附带 |

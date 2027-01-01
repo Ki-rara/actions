@@ -43,8 +43,15 @@ jobs:
 
       - name: 选择 blob（LP4X DDR TPL + 最新 BL31）
         run: |
-          TPL=$(ls -v rkbin/bin/rk35/rk3588_ddr_lp4_2112MHz_lp4x_v*.bin | tail -1)
-          BL31=$(ls -v rkbin/bin/rk35/rk3588_bl31_v*.elf | tail -1)
+          # rkbin 仓库检出于 rkbin/，目录结构为 rk35/（非 bin/rk35）；LP4X 板用 lp4/lp5 复用 blob
+          #（板上原厂为 v1.18，此处取最新版；如需对齐原厂可改精确文件名）
+          TPL=$(ls -v rkbin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v*.bin 2>/dev/null | tail -1)
+          BL31=$(ls -v rkbin/rk35/rk3588_bl31_v*.elf 2>/dev/null | tail -1)
+          if [ -z "$TPL" ] || [ -z "$BL31" ]; then
+            echo "::error::blob 选择失败（TPL='$TPL' BL31='$BL31'），检查 rkbin/rk35 目录"
+            ls rkbin/rk35/ | head -30
+            exit 1
+          fi
           echo "TPL=$TPL"   | tee -a "$GITHUB_ENV"
           echo "BL31=$BL31" | tee -a "$GITHUB_ENV"
 
@@ -55,22 +62,33 @@ jobs:
           make CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" \
             BL31="$GITHUB_WORKSPACE/$BL31" \
             ROCKCHIP_TPL="$GITHUB_WORKSPACE/$TPL"
+          # 产物存在性：没生成即失败（防止后续误判）
+          for f in u-boot.itb idbloader.bin; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f 未生成（BL31/TPL 传入失败或打包步骤未执行）"
+              ls -lh . | head -20
+              exit 1
+            fi
+          done
+          ls -lh u-boot.itb idbloader.bin
 
-      - name: u-boot.itb 结构红线（参照 armbian 0-byte DTB 检查）
+      - name: u-boot.itb 结构红线（0 字节组件 / 体积）
         working-directory: u-boot
         run: |
           fail=0
           # FIT 内不允许出现 0 字节组件（armbian rk35xx 家族同名检查）
-          if dumpimage -l u-boot.itb 2>/dev/null | grep -q "Data Size:    0 Bytes"; then
+          dumpimage -l u-boot.itb 2>&1 | tee /tmp/dumpimg.log | sed -n '1,40p'
+          if grep -q "Data Size:    0 Bytes" /tmp/dumpimg.log; then
             echo "::error::u-boot.itb 存在 0 字节组件（常见于 dtb 打包失败）"
+            fail=1
+          elif grep -qE "Can't open|ERROR" /tmp/dumpimg.log; then
+            echo "::error::dumpimage 无法读取 u-boot.itb"
             fail=1
           else
             echo "PASS u-boot.itb 无 0 字节组件"
           fi
-          # 组件清单（uboot/atf/optee/fdt）
-          dumpimage -l u-boot.itb | sed -n '1,40p'
-          # 体积报告（uboot 分区 4MB 红线）
-          sz=$(stat -c%s u-boot.itb 2>/dev/null || echo 0)
+          # 体积红线（uboot 分区 4MB）
+          sz=$(stat -c%s u-boot.itb)
           echo "u-boot.itb = $sz bytes"
           if [ "$sz" -ge 4194304 ]; then
             echo "::error::u-boot.itb 超过 4MB（mmcblk0p1 分区上限）"
@@ -82,7 +100,8 @@ jobs:
         working-directory: u-boot
         run: |
           fail=0
-          for opt in CONFIG_CMD_EXT4 CONFIG_FS_EXT4 CONFIG_CMD_FAT CONFIG_FS_FAT \
+          # 注：本树无 CONFIG_FS_EXT4 符号（ext4 fs 由 CMD_EXT4 自带）
+          for opt in CONFIG_CMD_EXT4 CONFIG_CMD_EXT2 CONFIG_CMD_FAT CONFIG_FS_FAT \
                      CONFIG_CMD_SOURCE CONFIG_HUSH_PARSER CONFIG_CMD_BOOTZ \
                      CONFIG_CMD_MMC CONFIG_CMD_GPT CONFIG_CMD_USB \
                      CONFIG_USB_GADGET_DOWNLOAD CONFIG_ADC_KEY; do
