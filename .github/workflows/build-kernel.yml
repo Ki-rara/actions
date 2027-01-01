@@ -13,10 +13,9 @@ on:
         type: string
         default: rk3588s-m5-adapt
       release:
-        description: "框架 RELEASE（KERNEL_ONLY 下仅影响构建元数据）"
-        type: choice
-        options: [noble, resolute, trixie, bookworm]
-        default: noble
+        description: "发行版（debian-12 / debian-13 / ubuntu-24.04 / ubuntu-26.04，映射为 Armbian RELEASE）"
+        type: string
+        default: ubuntu-26.04
       notes:
         description: "发版备注（写入 Release 正文）"
         type: string
@@ -54,13 +53,24 @@ jobs:
             https://github.com/Ki-rara/build.git /tmp/armbian-build
           ls /tmp/armbian-build/config/boards/dawei-ai-m5.csc
 
+      - name: 参数映射（发行版 → Armbian RELEASE）
+        run: |
+          case "${{ inputs.release }}" in
+            ubuntu-26.04) RELEASE="resolute" ;;
+            ubuntu-24.04) RELEASE="noble" ;;
+            debian-13)    RELEASE="trixie" ;;
+            debian-12)    RELEASE="bookworm" ;;
+            *) echo "::error::不支持的 release：${{ inputs.release }}（可用：ubuntu-26.04 / ubuntu-24.04 / debian-13 / debian-12）"; exit 1 ;;
+          esac
+          echo "RELEASE=$RELEASE" >> "$GITHUB_ENV"
+
       - name: 编译内核 deb（KERNEL_ONLY，不打包镜像）
         working-directory: /tmp/armbian-build
         run: |
           ./compile.sh kernel \
             BOARD=dawei-ai-m5 \
             BRANCH=vendor \
-            RELEASE="${{ inputs.release }}"
+            RELEASE="${RELEASE}"
           echo "---- 产出的 deb ----"
           ls -lh output/debs/*.deb || true
 
@@ -139,7 +149,7 @@ jobs:
             | --- | --- |
             | 内核分支 | Ki-rara/linux-rockchip@rk-6.1-rkr7.2-m5 |
             | build 分支 | ${{ inputs.build_branch }} |
-            | 框架 RELEASE | ${{ inputs.release }} |
+            | 框架 RELEASE | ${{ inputs.release }}（${{ env.RELEASE }}） |
 
             ## 备注
             ${{ inputs.notes }}
