@@ -55,7 +55,7 @@ jobs:
               echo "PASS $1 status=$s"
             fi
           }
-          assert_exist() {       # node prop 说明
+          assert_exist() {       # node prop
             if fdtget "$DTB" "$1" "$2" >/dev/null 2>&1; then
               echo "PASS $1/$2 存在"
             else
@@ -63,27 +63,37 @@ jobs:
               fail=1
             fi
           }
+          # 注意：断言路径必须是编译产物的实际节点名（vendor dtsi 用地址命名）
           # 启动与存储
-          assert_status_ok /sdhci okay            # eMMC
-          assert_status_ok /sdmmc okay            # microSD（首装入口）
-          assert_status_ok /sdio disabled         # WiFi 不在 SDIO
-          assert_exist / memory reg               # 8GB LP4X 四段内存
-          # 声卡 / codec（es8388 @ i2c3）
+          assert_status_ok /mmc@fe2e0000 okay          # eMMC (sdhci)
+          assert_status_ok /mmc@fe2c0000 okay          # microSD（首装入口）
+          assert_status_ok /mmc@fe2d0000 disabled      # SDIO（WiFi 不在其上）
+          assert_exist /memory@0 reg                   # 8GB LP4X 四段内存
+          # 声卡 / codec（es8388 @ i2c3=feab0000）+ HDMI 声卡
           assert_status_ok /es8388-sound okay
-          assert_exist /i2c3/es8388@11 compatible
-          # 网络
-          assert_status_ok /ethernet@fe1c0000 okay   # gmac1
-          assert_exist /mdio1/phy@1 compatible
+          assert_exist /i2c@feab0000/es8388@11 compatible
+          assert_status_ok /hdmi0-sound okay
+          # 网络（GMAC1 + PHY@1）
+          assert_status_ok /ethernet@fe1c0000 okay
+          assert_exist /ethernet@fe1c0000/mdio/phy@1 compatible
           # loader 按键（按住上电进 rockusb）
           assert_status_ok /adc-keys okay
           assert_exist /adc-keys/loader-button linux,code
-          # BSP 硬件（rknpu/gpu/vdpu/venc/vop，vendor dtsi 默认 okay，验证未被动过）
-          for n in /npu /gpu@fb000000 /vdpu@fdb50400 /vop@fdd90000; do
+          # BSP 硬件红线（panthor 开源 GPU 驱动节点 / rknpu / rkmpp）
+          for n in /gpu-panthor@fb000000 /npu@fdab0000 /vdpu@fdb50400 /vepu@fdb50000 /vop@fdd90000; do
             assert_status_ok $n okay
           done
+          # 供电树（CPU/NPU rk860x + RK806 + RTC）
+          assert_exist /i2c@fd880000/rk8602@42 regulator-name
+          assert_exist /i2c@feaa0000/rk8602@42 regulator-name
+          assert_exist /spi@feb20000/rk806single@0 compatible
+          assert_status_ok /i2c@fec80000/hym8563@51 okay
           # 显示
           assert_status_ok /hdmi@fde80000 okay
           assert_status_ok /dp@fde50000 okay
+          # 串口（uart2 调试 / uart9 蓝牙）
+          assert_status_ok /serial@feb50000 okay
+          assert_status_ok /serial@febc0000 okay
           if [ "$fail" != "0" ]; then exit 1; fi
 
       - name: round-trip 校验（dtb → dts → dtb 字节一致）

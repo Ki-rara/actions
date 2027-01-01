@@ -108,10 +108,12 @@ jobs:
             BUILD_KIT=no
           ls -lh output/images/ || true
 
-      - name: 记录产物与构建信息
+      - name: 记录产物与构建信息（镜像 + 内核/头文件/DTB deb 包）
         run: |
           ls -lh /tmp/armbian-build/output/images/ | tee images.list
-          sha256sum /tmp/armbian-build/output/images/* | tee sha256.list || true
+          echo "---- deb 包 ----" | tee -a images.list
+          ls -lh /tmp/armbian-build/output/debs/*.deb 2>/dev/null | tee -a images.list || true
+          sha256sum /tmp/armbian-build/output/images/* /tmp/armbian-build/output/debs/*.deb 2>/dev/null | tee sha256.list || true
           (cd /tmp/armbian-build && git log -1 --format='build repo: %H%nbranch: ${{ inputs.build_branch }}') | tee build.info
 
       - name: 生成发版标题（设备名_UTC+0时间）
@@ -141,15 +143,18 @@ jobs:
             | 项 | 值 |
             | --- | --- |
             | 发行版 | ${{ inputs.release }}（RELEASE=${{ env.RELEASE }}） |
-            | 桌面 | ${{ inputs.desktop_level }} / ${{ inputs.desktop_env }} |
+            | 桌面 | ${{ inputs.desktop_level }} / ${{ inputs.desktop_env }}（GPU: panthor 开源驱动） |
             | 内核分支 | ${{ inputs.kernel_branch }}（vendor 6.1 rk-6.1-rkr7.2-m5） |
             | build 分支 | ${{ inputs.build_branch }} |
+            | 分区布局 | /boot 512MB ext4 独立分区 + / ext4（镜像内仅本板 DTB） |
+            | deb 包 | linux-image / linux-headers / linux-dtb（rk35xx vendor）随版附带 |
             | 产物校验 | 见 sha256.list 附件 |
 
             ## 备注
             ${{ inputs.notes }}
           files: |
             /tmp/armbian-build/output/images/*
+            /tmp/armbian-build/output/debs/*.deb
             images.list
             sha256.list
             build.info
@@ -162,6 +167,7 @@ jobs:
           name: ${{ env.TAG }}
           path: |
             /tmp/armbian-build/output/images/*
+            /tmp/armbian-build/output/debs/*.deb
             images.list
             sha256.list
           retention-days: 90

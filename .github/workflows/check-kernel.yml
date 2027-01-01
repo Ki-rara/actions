@@ -61,19 +61,27 @@ jobs:
           fi
           ls -lh arch/arm64/boot/Image
 
-      - name: BSP 驱动红线（mali/rknpu/rkmpp 必须在配置中）
+      - name: BSP 驱动红线（panthor/rknpu/rkmpp 必须在配置中）
         run: |
           fail=0
-          # vendor 6.1：GPU=mali kbase(bifrost/rk3588)、NPU=rknpu、媒体=rkmpp(vdpu/venc)
-          for opt in CONFIG_MALI_BIFROST CONFIG_ROCKCHIP_RKNPU CONFIG_ROCKCHIP_MPP \
+          # vendor 6.1：GPU=panthor 开源驱动（CSF Valhall，G610 适用；不用 mali 闭源），
+          # NPU=rknpu、媒体=rkmpp(vdpu/venc)
+          for opt in CONFIG_DRM_PANTHOR CONFIG_ROCKCHIP_RKNPU CONFIG_ROCKCHIP_MPP \
                      CONFIG_ROCKCHIP_VDEC2 CONFIG_ROCKCHIP_VENC2; do
             if grep -qE "^$opt=(y|m)$" .config; then
               echo "PASS $opt"
             else
-              echo "::error::$opt 未启用（桌面加速/rkmpp/rknn 红线）"
+              echo "::error::$opt 未启用（panthor 桌面加速/rkmpp/rknn 红线）"
               fail=1
             fi
           done
+          # mali kbase 与 panthor 二选一，本板走 panthor，kbase 应关闭避免争抢
+          if grep -qE "^CONFIG_MALI_BIFROST=y" .config; then
+            echo "::error::CONFIG_MALI_BIFROST 已启用（本板走 panthor，应关闭）"
+            fail=1
+          else
+            echo "PASS CONFIG_MALI_BIFROST 未启用（panthor 路线）"
+          fi
           [ "$fail" = "0" ] || exit 1
 
       - name: 编译板级 DTB 并上传
