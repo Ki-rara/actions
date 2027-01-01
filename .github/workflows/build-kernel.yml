@@ -54,7 +54,7 @@ jobs:
           ls /tmp/armbian-build/config/boards/dawei-ai-m5.csc
 
       - name: 恢复 ccache 缓存（重编译分钟级提速）
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/armbian-build/cache/ccache
           key: armbian-ccache-${{ github.run_id }}
@@ -128,6 +128,13 @@ jobs:
             fail=1
           fi
           [ "$fail" = "0" ] || exit 1
+
+      - name: 保存 ccache 缓存（失败也保存，避免编译成果丢失）
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/armbian-build/cache/ccache
+          key: armbian-ccache-${{ github.run_id }}
 
       - name: 记录构建信息
         run: |
