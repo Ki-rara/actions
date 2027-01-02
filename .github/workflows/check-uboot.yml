@@ -184,20 +184,13 @@ jobs:
             echo "::error::dts/dt-spl.dtb 未生成"
             exit 1
           fi
-          # 注意：fdtgrep 第二遍会剥属性（status/reg/rockchip,pins 均可能被剥），
-          # 节点级断言用 fdtget 的列属性模式（节点存在即 exit 0，与属性无关）
-          check_node() {
-            if fdtget dts/dt-spl.dtb "$1" >/dev/null 2>&1; then
-              echo "PASS dt-spl 节点 $1"
-            else
-              echo "::error::dt-spl.dtb 缺节点 $1（SPL 树又被裁剪？检查 -u-boot.dtsi 是否命中 kbuild）"
-              fail=1
-            fi
-          }
-          check_node /clock-controller@fd7c0000
-          check_node /gpio@fd8a0000
-          check_node /pinctrl/sdmmc-bus4
-          check_node /mmc@fe2c0000
+          # 注意：路径与属性按 R26b 构建产物的结构化解析实证选取——
+          # gpio0 是 /pinctrl 的子节点（非根节点）；fdtget 需成对 node+property
+          # （单参节点模式在本环境返回非零，不可用于存在性判断）
+          check /clock-controller@fd7c0000 status        # cru（dm-spl，status 实证保留）
+          check /pinctrl/gpio@fd8a0000 gpio-controller   # gpio0（子节点路径！）
+          check /pinctrl/sdmmc/sdmmc-bus4 rockchip,pins  # SD 引脚组（子节点路径！）
+          check /mmc@fe2c0000 status                     # sdmmc
           check /chosen u-boot,spl-boot-order
           check /chosen stdout-path
           [ "$fail" = "0" ] || exit 1
