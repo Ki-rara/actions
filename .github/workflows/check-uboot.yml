@@ -184,9 +184,10 @@ jobs:
             echo "::error::dts/dt-spl.dtb 未生成"
             exit 1
           fi
-          check /clock-controller@fd7c0000 status            # cru
-          check /gpio@fd8a0000 status                         # gpio0
-          check /pinctrl sdmmc-bus4                           # SD 引脚组
+          # 注意：fdtgrep 第二遍会剥部分属性（如 status），断言只查存活属性
+          check /clock-controller@fd7c0000 reg                # cru
+          check /gpio@fd8a0000 reg                            # gpio0（status 会被 OF_SPL_REMOVE_PROPS 剥掉）
+          check /pinctrl/sdmmc-bus4 rockchip,pins             # SD 引脚组（子节点）
           check /mmc@fe2c0000 status                          # sdmmc
           check /chosen u-boot,spl-boot-order
           check /chosen stdout-path
