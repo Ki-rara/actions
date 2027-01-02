@@ -171,20 +171,17 @@ jobs:
         working-directory: u-boot
         run: |
           fail=0
-          assert_node() {   # 存在性
-            if fdtget "$1" >/dev/null 2>&1 || fdtget -t s u-boot/dts/dt-spl.dtb "$1" status >/dev/null 2>&1; then :; fi
-          }
           # dt-spl.dtb：SPL 最小控制树必须含的节点/属性（对照原厂 idbloader 内 SPL dtb 4930B 实测）
           check() {  # 节点 属性
-            if fdtget u-boot/dts/dt-spl.dtb "$1" "$2" >/dev/null 2>&1; then
+            if fdtget dts/dt-spl.dtb "$1" "$2" >/dev/null 2>&1; then
               echo "PASS dt-spl $1/$2"
             else
               echo "::error::dt-spl.dtb 缺 $1/$2（SPL 树又被裁剪？检查 -u-boot.dtsi 是否命中 kbuild）"
               fail=1
             fi
           }
-          if [ ! -f u-boot/dts/dt-spl.dtb ]; then
-            echo "::error::u-boot/dts/dt-spl.dtb 未生成"
+          if [ ! -f dts/dt-spl.dtb ]; then
+            echo "::error::dts/dt-spl.dtb 未生成"
             exit 1
           fi
           check /clock-controller@fd7c0000 status            # cru
@@ -200,7 +197,7 @@ jobs:
         run: |
           fail=0
           check() {
-            if fdtget u-boot/dts/dt.dtb "$1" "$2" >/dev/null 2>&1; then
+            if fdtget dts/dt.dtb "$1" "$2" >/dev/null 2>&1; then
               echo "PASS dt.dtb $1/$2"
             else
               echo "::error::dt.dtb 缺 $1/$2"
