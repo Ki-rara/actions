@@ -45,7 +45,7 @@ jobs:
         run: |
           # 与 armbian rockchip64_common.inc rk3588 vendor 默认完全一致：
           # DDR_BLOB=v1.20_20250926、BL31=v1.48（rkbin fork 静态仓库，固定文件名保证可复现）
-          TPL="rkbin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.20_20250926.bin"
+          TPL="rkbin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.18.bin"
           BL31="rkbin/rk35/rk3588_bl31_v1.48.elf"
           for f in "$TPL" "$BL31"; do
             if [ ! -f "$f" ]; then
