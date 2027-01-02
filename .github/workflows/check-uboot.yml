@@ -79,6 +79,24 @@ jobs:
           done
           ls -lh u-boot.itb idbloader.img
 
+      - name: dts 编译失败现场（pre.tmp 错误行上下文 dump）
+        if: failure()
+        working-directory: u-boot
+        run: |
+          f="arch/arm/dts/.rk3588s-dawei-ai-m5.dtb.pre.tmp"
+          if [ -f "$f" ]; then
+            echo "=== pre.tmp: $(stat -c%s "$f")B, $(wc -l < "$f") lines ==="
+            echo "=== 错误行 156 前后（150-170，cat -A 显示控制字符）==="
+            sed -n '150,170p' "$f" | cat -A
+            echo "=== 文件头部 1-30 行（cat -A）==="
+            sed -n '1,30p' "$f" | cat -A | head -40
+            echo "=== /include/ 与 bl31 相关行 ==="
+            grep -n "include\|bl31" "$f" | head -20
+          else
+            echo "pre.tmp 不存在，列出 dts 目录："
+            ls -la arch/arm/dts/ | head -30
+          fi
+
       - name: u-boot.itb 结构红线（0 字节组件 / 体积）
         working-directory: u-boot
         run: |
