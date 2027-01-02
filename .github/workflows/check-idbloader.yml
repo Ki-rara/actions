@@ -98,10 +98,12 @@ jobs:
         working-directory: u-boot
         run: |
           fail=0
+          # 注：CONFIG_DM_VIDEO/CONFIG_DRM_ROCKCHIP 自 R24 起有意启用（u-boot proper
+          # 的 HDMI 观察窗；SPL/TPL 不含视频驱动，体积由上方红线把关），不再列入禁用项
           for opt in CONFIG_NVME CONFIG_PCI CONFIG_DM_PCI CONFIG_PCIE_DW_ROCKCHIP \
                      CONFIG_SPL_SPI_FLASH_SUPPORT CONFIG_SPI_FLASH CONFIG_NAND \
                      CONFIG_MTD_SPI_NAND CONFIG_ROCKCHIP_SPI CONFIG_ROCKCHIP_SFC \
-                     CONFIG_DM_VIDEO CONFIG_DRM_ROCKCHIP CONFIG_SCSI CONFIG_CMD_SATA; do
+                     CONFIG_SCSI CONFIG_CMD_SATA; do
             v=$(grep -E "^$opt=" .config 2>/dev/null || echo "unset")
             if [ "$v" = "unset" ] || echo "$v" | grep -q "=n$"; then
               echo "PASS $opt 未启用"
