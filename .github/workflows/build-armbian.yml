@@ -243,9 +243,18 @@ jobs:
             | deb 包 | linux-image / linux-headers / linux-dtb（rk35xx vendor）随版附带 |
             | 产物校验 | 见 sha256.list 附件 |
 
-            ## 镜像刷写
-            - 单文件（.img.xz）：`xz -d 镜像.img.xz` 解压，再用 balenaEtcher / `dd` 写入 microSD；
-            - 分卷（.img.xz.partNN）：先 `cat 镜像.img.xz.part* > 镜像.img.xz` 合并，再解压写入；
+            ## 镜像刷写（Linux dd + 写后校验；切勿用 balenaEtcher + Realtek 读卡器组合，实测会静默丢写）
+            - 单文件（.img.xz）：`xz -d 镜像.img.xz` 解压；
+            - 分卷（.img.xz.partNN）：先 `cat 镜像.img.xz.part* > 镜像.img.xz` 合并，再解压；
+            - 写入（设备名以 lsblk 确认，写错盘无解）：
+              ```
+              lsblk -o NAME,SIZE,MODEL,TRAN                 # 确认 TF 卡设备（如 /dev/sdb）
+              sudo dd if=镜像.img of=/dev/sdb bs=4M status=progress oflag=direct conv=fsync
+              sync
+              echo 3 | sudo tee /proc/sys/vm/drop_caches    # 丢弃页缓存，确保从介质读回
+              sudo cmp -n <镜像字节数> /dev/sdb 镜像.img && echo "校验通过"
+              sudo udisksctl power-off -b /dev/sdb          # 下电后再拔卡
+              ```
             - 首次上电：插卡启动，根分区自动扩容到整卡；loader 键（按住上电）进 rockusb。
 
             ## 备注
